@@ -1,6 +1,6 @@
 # Cyfamate credits
 
-State 2026-11-17. Per-site credit: `// Credit:` lines in the source. Forms marked "after" = written anew; no code copied unless named "port".
+State 2026-11-17. Forms marked "after" = written anew; no code copied unless named "port".
 
 ## Base
 
@@ -9,7 +9,7 @@ State 2026-11-17. Per-site credit: `// Credit:` lines in the source. Forms marke
 | engine base | YaneuraOu V9.80 (d47c9bf), yaneurao, https://github.com/yaneurao/YaneuraOu | GPL-3.0 |
 | search, move ordering, histories, TT, time management, threads, NNUE structure | Stockfish developers (through YaneuraOu), https://github.com/official-stockfish/Stockfish | GPL-3.0 |
 | names in inherited YaneuraOu code | Apery, Bonanza, Ponanza, elmo, Qugiy (WCSC31 appeal), NineDayFever, MurmurHash64A (Austin Appleby), incbin, lichess stockfish.wasm, Stockfish WDL_model, Stockfish Finny tables | via YaneuraOu |
-| df-pn mate routine (cyf_mate_dfpn.h) | YaneuraOu mate/mate_dfpn.hpp | GPL-3.0 |
+| df-pn mate routine | YaneuraOu mate/mate_dfpn.hpp | GPL-3.0 |
 | pawn-drop file mask, one-sentinel form (pawn_drop_mask) | KazApps, YaneuraOu fork branch perf/pawn-drop-mask d496a1af90 (2026-11-27), https://github.com/KazApps/YaneuraOu; method Qugiy (WCSC31 appeal) | GPL-3.0 |
 
 ## Stockfish commits ported
@@ -68,9 +68,9 @@ Search terms selected via the YaneuraOu Stockfish search audit by yaneurao (77a2
 | Stoat | key-difference continuation correction | PRs #212, #213 (2026-07) | KazApps |
 | Stoat | drop LMR; losing-node quiet skip | read at a20cb5f95f | - |
 | Stoat | prior art: hand and major-piece correction keys | PR #154, 6544cb7967; PR #155, 278bd92f22 | 87flowers |
-| tatara, SH11235 (#306 30bdfe525a, #311 b704ba8e9a) | threat feature tables; NNUE trainer | MIT (notice in cyf_gp8_threat.h) |
+| tatara, SH11235 (#306 30bdfe525a, #311 b704ba8e9a) | threat feature tables; NNUE trainer | MIT (notice below) |
 | rshogi, SH11235 | net format; FT transform fused into first layer (PR #1147, 322e256044, 2026-09-29) | GPL-3.0 |
-| rshogi/attic, SH11235 | after: scalar-reference tests of the SIMD eval path (tests/test_eval_reference.cpp); no code copied | - |
+| rshogi/attic, SH11235 | after: scalar-reference tests of the SIMD eval path; no code copied | - |
 | threat-input chess lineage | Monty #87, #114, #116 (Viren6); Yukari 2d482c64; PlentyChess #400, #411 (Yoshie2000); Stockfish 8e5392d79a (sscg13, Shawn Xu; Carlos Esparza); 87flowers | - |
 | NAGISA_V4, keinoda (keinoda/YaneuraOu, tag nagisa-v4, 2026-10-30) | search constants | GPL-3.0 |
 | Suisho-BM, tayayan (read at 401452eb82) | proof retention after KeepOnlyProofs | GPL-3.0 |
@@ -88,11 +88,32 @@ Search terms selected via the YaneuraOu Stockfish search audit by yaneurao (77a2
 - division by constant: D. Lemire, O. Kaser, N. Kurz, "Faster Remainder by Direct Computation", Software: Practice and Experience, 2019.
 - xorshift: G. Marsaglia, "Xorshift RNGs", Journal of Statistical Software, 2003. splitmix64: Sebastiano Vigna (public domain).
 
-## Run-time libraries
-
-- ONNX Runtime, Microsoft, MIT (slot order from onnxruntime_c_api.h v1.16).
-- NVIDIA CUDA, cuDNN, cuBLAS, TensorRT: NVIDIA licence terms.
-
 ## Teacher data
 
 DL水匠 positions; floodgate game records (CSA); kif .pack archives.
+
+## Notice: tatara
+
+```text
+MIT License
+
+Copyright (c) 2026 SH11235
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
