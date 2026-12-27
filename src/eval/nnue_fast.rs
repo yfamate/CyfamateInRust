@@ -840,9 +840,9 @@ impl FastNet {
         }
         if SPAIR {
             for r in ft_i8.chunks_exact_mut(fstride) {
-                sp_store(&mut r[..HALF]);
+                sp_store(&mut r[..HALF], sp_pair());
             }
-            sp_store(&mut thr);
+            sp_store(&mut thr, sp_pair());
         }
         let (mut fc0, mut fc0d, mut b0, mut fc1, mut fc1_i16, mut b1, mut w2, mut b2) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
         for s in &stacks {
@@ -1316,18 +1316,24 @@ unsafe fn thr_rows<const ADD: bool>(r: &mut [__m512i; TR], th: *const i8, st: us
 
 const SPAIR: bool = cfg!(all(any(simd_native, simd_x2), feature = "ftres"));
 const SPW: usize = if cfg!(simd_native) { 64 } else { 32 };
-const fn sp_lane(b: usize) -> usize {
-    if cfg!(simd_native) {
+const fn sp_lane(b: usize, pair: bool) -> usize {
+    if !pair {
         return b / SPW * SPW + b % SPW / 2 + b % 2 * (SPW / 2);
     }
     let (q, t) = (b % SPW / 16, b % 16);
     b / SPW * SPW + 8 * q + if t < 8 { t } else { SPW / 2 + t - 8 }
 }
-fn sp_store(rows: &mut [i8]) {
+fn sp_pair() -> bool {
+    #[cfg(simd_native)]
+    return zmul();
+    #[cfg(not(simd_native))]
+    true
+}
+fn sp_store(rows: &mut [i8], pair: bool) {
     for d in rows.chunks_exact_mut(SPW) {
         let s: [i8; SPW] = std::array::from_fn(|b| d[b]);
         for b in 0..SPW {
-            d[b] = s[sp_lane(b)] ^ -128;
+            d[b] = s[sp_lane(b, pair)] ^ -128;
         }
     }
 }
@@ -1339,10 +1345,11 @@ mod sp {
     #[cfg(simd_native)]
     mod v {
         pub use core::arch::x86_64::{
-            __m512i as V, _mm512_add_epi16 as add, _mm512_loadu_si512 as load, _mm512_set1_epi16 as set1, _mm512_slli_epi16 as shl, _mm512_srli_epi16 as shr,
-            _mm512_storeu_si512 as store, _mm512_sub_epi16 as sub,
+            __m512i as V, _mm512_add_epi16 as add, _mm512_loadu_si512 as load, _mm512_maddubs_epi16 as maddubs, _mm512_set1_epi16 as set1, _mm512_set1_epi32 as set1w,
+            _mm512_setzero_si512 as zero, _mm512_slli_epi16 as shl, _mm512_srli_epi16 as shr, _mm512_storeu_si512 as store, _mm512_sub_epi16 as sub,
+            _mm512_unpackhi_epi8 as hi, _mm512_unpacklo_epi8 as lo,
         };
-        pub const R: usize = 16;
+        pub const R: usize = 8;
     }
     #[cfg(not(simd_native))]
     mod v {
@@ -1353,6 +1360,7 @@ mod sp {
         pub const R: usize = 12;
     }
     use v::V;
+    const SRC_PF: bool = !cfg!(simd_native);
     #[inline(always)]
     unsafe fn l16(p: *const i16, i: usize) -> V { v::load(p.add(i) as *const _) }
     #[inline(always)]
@@ -1368,10 +1376,8 @@ mod sp {
         pub dst: *mut i16,
     }
     const L: usize = HALF % (v::R * W);
-    #[cfg(not(simd_native))]
     #[repr(C, align(64))]
     struct Signs([i32; 2 * MAX + 1]);
-    #[cfg(not(simd_native))]
     static SIGNS: Signs = {
         let mut t = [0x0101_0101; 2 * MAX + 1];
         let mut k = 0;
@@ -1382,7 +1388,7 @@ mod sp {
         Signs(t)
     };
     #[inline(always)]
-    pub unsafe fn tile<const R: usize, const THC: bool, const NEXT: bool>(io: Io, p: &[*const i8], m: usize, fix: i16, o: usize) {
+    pub unsafe fn tile<const R: usize, const THC: bool, const NEXT: bool, const PAIR: bool>(io: Io, p: &[*const i8], m: usize, fix: i16, o: usize) {
         let mut r = [v::set1(fix); R];
         if !THC || !io.src.is_null() {
             for k in 0..R {
@@ -1410,7 +1416,7 @@ mod sp {
         };
         debug_assert!(p.len() <= MAX);
         #[cfg(simd_native)]
-        {
+        if !PAIR {
             debug_assert!(R % 2 == 0);
             let mut k = 0;
             while k < R {
@@ -1443,8 +1449,7 @@ mod sp {
                 k += 2;
             }
         }
-        #[cfg(not(simd_native))]
-        {
+        if PAIR {
             let sg = SIGNS.0.as_ptr().add(MAX - m);
             let e = p.len() & !1;
             let mut i = 0;
@@ -1487,12 +1492,12 @@ mod sp {
     }
 
     #[inline(always)]
-    unsafe fn all_go<const THC: bool, const AHEAD: bool>(io: Io, p: &[*const i8], m: usize, last: impl Fn()) {
+    unsafe fn all_go<const THC: bool, const AHEAD: bool, const PAIR: bool>(io: Io, p: &[*const i8], m: usize, last: impl Fn()) {
         const N: usize = HALF / (v::R * W);
         let fix = (128 * (m as i32 - (p.len() - m) as i32)) as i16;
         for i in 0..N {
             let end = i + 1 == N && L == 0;
-            if !io.src.is_null() {
+            if SRC_PF && !io.src.is_null() {
                 let nb = if i + 1 < N { v::R * W * 2 } else if L != 0 { L * 2 } else { 0 };
                 if nb != 0 {
                     let s = io.src.add((i + 1) * v::R * W) as *const i8;
@@ -1507,9 +1512,9 @@ mod sp {
                 last();
             }
             if AHEAD && !end {
-                tile::<{ v::R }, THC, true>(io, p, m, fix, i * v::R * W);
+                tile::<{ v::R }, THC, true, PAIR>(io, p, m, fix, i * v::R * W);
             } else {
-                tile::<{ v::R }, THC, false>(io, p, m, fix, i * v::R * W);
+                tile::<{ v::R }, THC, false, PAIR>(io, p, m, fix, i * v::R * W);
             }
         }
         if L != 0 {
@@ -1517,24 +1522,24 @@ mod sp {
         }
         match L / W {
             0 => {}
-            8 => tile::<8, THC, false>(io, p, m, fix, HALF - L),
-            4 => tile::<4, THC, false>(io, p, m, fix, HALF - L),
+            8 => tile::<8, THC, false, PAIR>(io, p, m, fix, HALF - L),
+            4 => tile::<4, THC, false, PAIR>(io, p, m, fix, HALF - L),
             _ => unreachable!(),
         }
     }
 
     #[cold]
     #[inline(never)]
-    unsafe fn all_off<const THC: bool>(io: Io, p: &[*const i8], m: usize, last: impl Fn()) {
-        all_go::<THC, false>(io, p, m, last);
+    unsafe fn all_off<const THC: bool, const PAIR: bool>(io: Io, p: &[*const i8], m: usize, last: impl Fn()) {
+        all_go::<THC, false, PAIR>(io, p, m, last);
     }
 
     #[inline(always)]
-    pub unsafe fn all<const THC: bool>(io: Io, p: &[*const i8], m: usize, ahead: bool, last: impl Fn()) {
+    pub unsafe fn all<const THC: bool, const PAIR: bool>(io: Io, p: &[*const i8], m: usize, ahead: bool, last: impl Fn()) {
         if ahead {
-            all_go::<THC, true>(io, p, m, last);
+            all_go::<THC, true, PAIR>(io, p, m, last);
         } else {
-            all_off::<THC>(io, p, m, last);
+            all_off::<THC, PAIR>(io, p, m, last);
         }
     }
 
@@ -1575,7 +1580,7 @@ mod sp {
 
     #[inline(never)]
     unsafe fn run<const N: usize, const THC: bool>(net: &FastNet, io: Io, ks: &[u32], ka: &[u32], ts: &[u32], ta: &[u32]) {
-        if !io.src.is_null() {
+        if SRC_PF && !io.src.is_null() {
             let s = io.src as *const i8;
             let mut b = 0;
             while b < v::R * W * 2 {
@@ -1600,7 +1605,12 @@ mod sp {
                 }
             }
         }
-        all::<THC>(io, std::slice::from_raw_parts(q, n), m, crate::pf::get().has(crate::pf::F_PFINT), || {});
+        let (q, ahead) = (std::slice::from_raw_parts(q, n), crate::pf::get().has(crate::pf::F_PFINT));
+        #[cfg(simd_native)]
+        if !net.zmul {
+            return all::<THC, false>(io, q, m, ahead, || {});
+        }
+        all::<THC, true>(io, q, m, ahead, || {});
     }
     #[cold]
     #[inline(never)]
@@ -2308,15 +2318,48 @@ unsafe fn act256(a: *const i16, j: usize) -> __m512i {
 
 #[cfg(simd_native)]
 fn zmul() -> bool {
-    if !cfg!(feature = "tournament") {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
         match std::env::var("CYF_ZMUL").as_deref() {
-            Ok("0") => return false,
-            Ok("1") => return true,
-            _ => {}
+            Ok("0") => false,
+            Ok("1") => true,
+            _ => !(0..3).all(|_| unsafe { zmul_cost() > 1.04 }),
         }
-    }
-    let v = std::arch::x86_64::__cpuid(0);
-    (v.ebx, v.edx, v.ecx) != (0x756E_6547, 0x4965_6E69, 0x6C65_746E)
+    })
+}
+
+#[cfg(simd_native)]
+#[cold]
+unsafe fn zmul_cost() -> f64 {
+    use core::arch::{asm, x86_64::*};
+    const T: u64 = 5_000_000;
+    let time = |mul: bool| {
+        let mut v = Vec::with_capacity(1 << 13);
+        let (s, mut x) = (_rdtsc(), 1u64);
+        loop {
+            let z = _mm512_set1_epi16(x as i16);
+            let y = if mul { _mm512_madd_epi16(z, z) } else { _mm512_add_epi16(z, z) };
+            asm!("/* {0} */", in(zmm_reg) y, options(nomem, nostack, preserves_flags));
+            let a = _rdtsc();
+            asm!("2:", "imul {x}, {x}, 3", "imul {x}, {x}, 3", "imul {x}, {x}, 3", "imul {x}, {x}, 3", "dec {n:e}", "jnz 2b",
+                x = inout(reg) x, n = inout(reg) 250u32 => _, options(nomem, nostack));
+            let b = _rdtsc();
+            if b - s > T {
+                v.push(b - a);
+            }
+            if b - s > 2 * T {
+                break;
+            }
+        }
+        v.sort_unstable();
+        v[v.len() / 2] as f64
+    };
+    let mut r: [f64; 5] = std::array::from_fn(|_| {
+        let a = time(false);
+        time(true) / a
+    });
+    r.sort_by(f64::total_cmp);
+    r[2]
 }
 
 #[cfg(all(not(simd_native), simd_x2))]
