@@ -2,24 +2,24 @@ use crate::tm::{FE_BASE, HIGH_EFF, INC_SPEND, INST_COEF, MAX_RATIO, MOVE_HORIZON
 
 pub const SEARCH_TUNE_OPTS: [(&str, i32, i32, i32); 19] = [
     ("Cyf_LmrMcScale", 1024, 256, 1536),
-    ("Cyf_RedBase", 1035, 512, 2048),
-    ("Cyf_RedNotImp", 161, 32, 400),
-    ("Cyf_LmrTtPvSub", 2328, 1000, 4000),
-    ("Cyf_LmrBase", 893, 200, 2000),
-    ("Cyf_LmrStatMul", 352, 128, 768),
-    ("Cyf_RazorMul", 529, 200, 1000),
-    ("Cyf_RfpMult", 108, 40, 220),
-    ("Cyf_NmpMargin", 495, 200, 900),
-    ("Cyf_ProbCutBeta", 226, 100, 450),
-    ("Cyf_QuietFutMul", 59, 20, 120),
-    ("Cyf_SeeQuietMul", 29, 10, 60),
-    ("Cyf_HistPruneMul", 1769, 800, 3500),
-    ("Cyf_HistLmrMul", 495, 262, 1048),
-    ("Cyf_MalusRate", 142, 40, 512),
-    ("Cyf_CorrPawnW", 10644, 4000, 20000),
-    ("Cyf_CorrMinorW", 7093, 2000, 16000),
-    ("Cyf_CorrNpW", 9107, 3000, 18000),
-    ("Cyf_CorrContW", 14599, 6000, 28000),
+    ("RedBase", 1035, 512, 2048),
+    ("RedNotImp", 161, 32, 400),
+    ("LmrTtPvSub", 2328, 1000, 4000),
+    ("LmrBase", 893, 200, 2000),
+    ("LmrStatMul", 352, 128, 768),
+    ("RazorMul", 529, 200, 1000),
+    ("RfpMult", 108, 40, 220),
+    ("NmpMargin", 495, 200, 900),
+    ("ProbCutBeta", 226, 100, 450),
+    ("QuietFutMul", 59, 20, 120),
+    ("SeeQuietMul", 29, 10, 60),
+    ("HistPruneMul", 1769, 800, 3500),
+    ("HistLmrMul", 495, 262, 1048),
+    ("MalusRate", 142, 40, 512),
+    ("CorrPawnW", 10644, 4000, 20000),
+    ("CorrMinorW", 7093, 2000, 16000),
+    ("CorrNpW", 9107, 3000, 18000),
+    ("CorrContW", 14599, 6000, 28000),
 ];
 
 pub const GP_TUNE_OPTS: [(&str, i32, i32, i32); 14] = [
@@ -52,12 +52,12 @@ pub const AX_TUNE_OPTS: [(&str, i32, i32, i32); 9] = [
 ];
 
 pub const SIG_TUNE_OPTS: [(&str, i32, i32, i32); 7] = [
-    ("Cyf_RedMul", 1024, 512, 1536),
-    ("Cyf_LmrCorrDiv", 31789, 8000, 64000),
-    ("Cyf_StatCapMul", 1022, 256, 2048),
-    ("Cyf_EdLo", 202, 40, 500),
-    ("Cyf_QsFutBase", 326, 80, 700),
-    ("Cyf_CorrUpdBest", 160, 40, 400),
+    ("RedMul", 1024, 512, 1536),
+    ("LmrCorrDiv", 31789, 8000, 64000),
+    ("StatCapMul", 1022, 256, 2048),
+    ("EdLo", 202, 40, 500),
+    ("QsFutBase", 326, 80, 700),
+    ("CorrUpdBest", 160, 40, 400),
     ("Cyf_DropThreatSee", 12, 0, 400),
 ];
 
@@ -80,16 +80,16 @@ pub const TA_TMPC_OPTS: [(&str, usize, i32, i32, i32); 5] = [
 ];
 
 pub const TEMP_SCALE_OPTS: [(&str, i32, i32, i32); 5] = [
-    ("Cyf_SharpGapScale", 1129, 300, 3000),
-    ("Cyf_SharpSpreadScale", 150, 40, 600),
-    ("Cyf_TaLeadScale", 1200, 400, 3000),
-    ("Cyf_TaCeil", 322, 100, 1000),
-    ("Cyf_TaFloor", 1515, 500, 3000),
+    ("Pyf_SharpGapScale", 1129, 300, 3000),
+    ("Pyf_SharpSpreadScale", 150, 40, 600),
+    ("Pyf_TaLeadScale", 1200, 400, 3000),
+    ("Pyf_TaCeil", 322, 100, 1000),
+    ("Pyf_TaFloor", 1515, 500, 3000),
 ];
 
 pub const MODE_OPTS: [(&str, i32, i32, i32); 2] = [
-    ("Cyf_SharpMode", 0, 0, 1),
-    ("Cyf_MomMode", 0, 0, 1),
+    ("Pyf_SharpMode", 0, 0, 1),
+    ("Pyf_MomMode", 0, 0, 1),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,31 +177,31 @@ pub(crate) fn lmr_mc_add(scale: i32) -> i32 {
 
 impl Tune {
     pub fn from_lookup<F: Fn(&str, i32) -> i32>(get: F) -> Self {
-        let hmul = get("Cyf_HistLmrMul", 495);
+        let hmul = get("HistLmrMul", 495);
         let hist_lmr_div = if hmul == 495 { 2117 } else { (1_048_576 / hmul.max(1)).max(1) };
-        let lmr_corr_div = get("Cyf_LmrCorrDiv", 31789).max(1);
-        let malus_rate = get("Cyf_MalusRate", 142);
+        let lmr_corr_div = get("LmrCorrDiv", 31789).max(1);
+        let malus_rate = get("MalusRate", 142);
         Self {
             lmr_mc_add: lmr_mc_add(get("Cyf_LmrMcScale", 1024)),
-            red_base: get("Cyf_RedBase", 1035),
-            red_not_imp: get("Cyf_RedNotImp", 161),
-            lmr_ttpv_sub: get("Cyf_LmrTtPvSub", 2328),
-            lmr_base: get("Cyf_LmrBase", 893),
-            lmr_stat_mul: get("Cyf_LmrStatMul", 352),
-            razor_mul: get("Cyf_RazorMul", 529),
-            rfp_mult: get("Cyf_RfpMult", 108),
-            nmp_margin: get("Cyf_NmpMargin", 495),
-            probcut_beta: get("Cyf_ProbCutBeta", 226),
-            quiet_fut_mul: get("Cyf_QuietFutMul", 59),
-            see_quiet_mul: get("Cyf_SeeQuietMul", 29),
-            hist_prune_mul: get("Cyf_HistPruneMul", 1769),
+            red_base: get("RedBase", 1035),
+            red_not_imp: get("RedNotImp", 161),
+            lmr_ttpv_sub: get("LmrTtPvSub", 2328),
+            lmr_base: get("LmrBase", 893),
+            lmr_stat_mul: get("LmrStatMul", 352),
+            razor_mul: get("RazorMul", 529),
+            rfp_mult: get("RfpMult", 108),
+            nmp_margin: get("NmpMargin", 495),
+            probcut_beta: get("ProbCutBeta", 226),
+            quiet_fut_mul: get("QuietFutMul", 59),
+            see_quiet_mul: get("SeeQuietMul", 29),
+            hist_prune_mul: get("HistPruneMul", 1769),
             hist_lmr_div,
             hist_lmr_fd: crate::types::FastDiv63::new(hist_lmr_div),
             malus_decay: (1024 - malus_rate).clamp(0, 1024),
-            corr_pawn_w: get("Cyf_CorrPawnW", 10644),
-            corr_minor_w: get("Cyf_CorrMinorW", 7093),
-            corr_np_w: get("Cyf_CorrNpW", 9107),
-            corr_cont_w: get("Cyf_CorrContW", 14599),
+            corr_pawn_w: get("CorrPawnW", 10644),
+            corr_minor_w: get("CorrMinorW", 7093),
+            corr_np_w: get("CorrNpW", 9107),
+            corr_cont_w: get("CorrContW", 14599),
             gp_o: [
                 get("Cyf_GpO_Razor", 990),
                 get("Cyf_GpO_Rfp", 1068),
@@ -222,13 +222,13 @@ impl Tune {
             phm1: get("Cyf_Phm1", 907),
             phm2: get("Cyf_Phm2", 1250),
             phm3: get("Cyf_Phm3", 1712),
-            red_mul: get("Cyf_RedMul", 1024),
+            red_mul: get("RedMul", 1024),
             lmr_corr_div,
             lmr_corr_fd: crate::types::FastDiv63::new(lmr_corr_div),
-            stat_cap_mul: get("Cyf_StatCapMul", 1022),
-            ed_lo: get("Cyf_EdLo", 202),
-            qs_fut_base: get("Cyf_QsFutBase", 326),
-            corr_upd_best: get("Cyf_CorrUpdBest", 160),
+            stat_cap_mul: get("StatCapMul", 1022),
+            ed_lo: get("EdLo", 202),
+            qs_fut_base: get("QsFutBase", 326),
+            corr_upd_best: get("CorrUpdBest", 160),
             drop_threat_see: get("Cyf_DropThreatSee", 12),
         }
         .with_axes(get)

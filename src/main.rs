@@ -1,6 +1,6 @@
-#[cfg(all(feature = "ferret_id", feature = "sirius"))]
-compile_error!("ferret and sirius are two releases: build them apart");
-#[cfg(all(feature = "ngs", any(feature = "ferret_id", feature = "sirius")))]
+#[cfg(all(feature = "ferret", any(feature = "sirius", feature = "w1024", feature = "w1792", feature = "w2048", feature = "w3072")))]
+compile_error!("ferret is the 2304 net: build the 2048 net with w2048, the 3072 net with tied or ti13, the 1024 net with sirius");
+#[cfg(all(feature = "ngs", any(feature = "ferret", feature = "sirius")))]
 compile_error!("ngs nets are a release of their own: build them apart from ferret / sirius");
 #[cfg(all(cyf_universal, feature = "tournament"))]
 compile_error!("universal builds cannot enable feature tournament; build single-target tour (target-cpu=native + PGO) instead");
@@ -65,7 +65,7 @@ pub fn sirius_out(s: &str) {
     if ["cyf", "zyf", "csm ", "L3PIN"].into_iter().any(dev) {
         return;
     }
-    std::println!("{}", s.replace("Cyf_", "Sirius_").replace("Pyf_", "Sirius_").replace("Cyfamate", "Sirius").replace("Zyfamate", "Sirius").replace("cyfamate", "Sirius"));
+    std::println!("{}", s.replace("Cyf_", "Sirius_").replace("Zyf_", "Sirius_").replace("Pyf_", "Sirius_").replace("Cyfamate", "Sirius").replace("Zyfamate", "Sirius").replace("cyfamate", "Sirius"));
 }
 
 #[path = "board/types.rs"]
@@ -88,7 +88,7 @@ mod cyflegal;
 mod nnue;
 #[path = "eval/nnue_fast.rs"]
 mod nnue_fast;
-#[cfg(feature = "dg_tied")]
+#[cfg(feature = "tied")]
 #[path = "eval/tied_id.rs"]
 mod tied_id;
 #[path = "eval/simd.rs"]

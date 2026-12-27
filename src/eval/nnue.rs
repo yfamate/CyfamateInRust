@@ -4,13 +4,13 @@ use crate::tables::ZONE;
 use crate::types::*;
 use std::io::Read;
 
-#[cfg(all(feature = "dg3072", feature = "n1024"))]
+#[cfg(all(feature = "w3072", feature = "w1024"))]
 compile_error!("select one NNUE width");
-#[cfg(all(any(feature = "w2048", feature = "w1792"), any(feature = "dg3072", feature = "n1024")))]
+#[cfg(all(any(feature = "w2048", feature = "w1792"), any(feature = "w3072", feature = "w1024")))]
 compile_error!("select one NNUE width");
 #[cfg(all(feature = "w2048", feature = "w1792"))]
 compile_error!("select one NNUE width");
-pub const HALF: usize = if V5B { 1536 } else if cfg!(feature = "dg3072") { 3072 } else if cfg!(feature = "n1024") { 1024 } else if cfg!(feature = "w2048") { 2048 } else if cfg!(feature = "w1792") { 1792 } else { 2304 };
+pub const HALF: usize = if V5B { 1536 } else if cfg!(feature = "w3072") { 3072 } else if cfg!(feature = "w1024") { 1024 } else if cfg!(feature = "w2048") { 2048 } else if cfg!(feature = "w1792") { 1792 } else { 2304 };
 pub const PAIRS: usize = HALF / 2;
 pub const KA_ROWS: usize = 45 * E_KING;
 pub const TI_CLS: usize = if cfg!(feature = "ti13") { 13 } else { 9 };
@@ -145,7 +145,7 @@ impl Net {
         let mut ver_b = [0u8; 4];
         f.read_exact(&mut ver_b).map_err(|e| e.to_string())?;
         let ver = u32::from_le_bytes(ver_b);
-        #[cfg(feature = "dg_tied")]
+        #[cfg(feature = "tied")]
         if ver == crate::tied_id::COMPACT_VER || ver == crate::tied_id::COMPACT_V2_VER {
             drop(f);
             return Net::load_compact(path);
@@ -221,14 +221,14 @@ impl Net {
             return Err(format!("arch length {alen} too large"));
         }
         let mut arch = String::from_utf8_lossy(&rtake(&mut r, alen)?).to_string();
-        if arch.is_empty() && cfg!(feature = "n1024") {
+        if arch.is_empty() && cfg!(feature = "w1024") {
             arch = ARCH_1024.into();
         }
         if !arch.contains(&format!("[{KA_ROWS}->{HALF}x2]")) || !arch.contains(&format!("Threat={THR_ROWS}")) || !arch.contains(&format!("SFNN_HALFKA2_{HALF}_15_64")) {
             let hint = if cfg!(cyf_universal) {
-                " (universal build hint: set CYF_ENGINE=sirius|ferret|dg3072, rename exe Sirius_*|Ferret_*|Dg3072_*, or place eval/nn.bin beside exe)"
+                " (universal build hint: set CYF_ENGINE=sirius|2048|3072, rename exe Sirius_*|*2048*|*3072*, or place eval/nn.bin beside exe)"
             } else {
-                ""
+                " (one build reads one width: features sirius = 1024, w2048, ferret = 2304, tied or ti13 = 3072)"
             };
             return Err(format!("unsupported arch {arch}{hint}"));
         }
@@ -246,7 +246,7 @@ impl Net {
         }
         let thr_w = ri8s(&mut r, THR_ROWS * HALF)?;
         let psqt = if arch.contains("PSQT=") {
-            if !cfg!(feature = "dg3072") || bounds.len() != 7 || !arch.split(',').any(|s| s == "PSQT=8") {
+            if !cfg!(feature = "w3072") || bounds.len() != 7 || !arch.split(',').any(|s| s == "PSQT=8") {
                 return Err("unsupported PSQT layout".into());
             }
             let rows = (0..(KA_ROWS + THR_ROWS) * 8).map(|_| ri32(&mut r)).collect::<Result<Vec<_>, _>>()?;
@@ -381,7 +381,7 @@ impl Net {
         Ok(Net { psqt: None, ka_compact: false, ka_hm: true, thr_map: None, ft_b, ft_w, thr_w, stacks, gp, threat_hm: true, prog, progf })
     }
 
-    #[cfg(feature = "dg_tied")]
+    #[cfg(feature = "tied")]
     pub fn load_compact(path: &str) -> Result<Net, String> {
         use crate::tied_id::*;
         use std::io::{BufReader, Read};
@@ -632,7 +632,7 @@ fn parse_gp_bounds(arch: &str) -> Result<Vec<f64>, String> {
     arch[i..j].split(',').map(|s| s.trim().parse::<f64>().map_err(|e| e.to_string())).collect()
 }
 
-pub(crate) const F_KING: usize = if cfg!(feature = "dg3072") || V5B { 2196 } else { 1548 };
+pub(crate) const F_KING: usize = if cfg!(feature = "w3072") || V5B { 2196 } else { 1548 };
 pub(crate) const E_KING: usize = F_KING + 81;
 pub(crate) const HAND_F: [usize; 8] = [0, 1, 39, 49, 59, 79, 85, 69];
 pub(crate) const HAND_E: [usize; 8] = [0, 20, 44, 54, 64, 82, 88, 74];
@@ -657,7 +657,7 @@ pub fn bona_board(pc: Piece, sq: usize, persp: Color) -> usize {
     let pt = type_of(pc) as usize;
     debug_assert!(pt < PLANE.len() && s < 81);
     unsafe { std::hint::assert_unchecked(s < 81); }
-    if (cfg!(feature = "dg3072") || V5B) && (9..=12).contains(&pt) {
+    if (cfg!(feature = "w3072") || V5B) && (9..=12).contains(&pt) {
         return 1548 + (pt - 9) * 162 + enemy * 81 + s;
     }
     let pl = unsafe { *PLANE.get_unchecked(pt) } as usize;
@@ -1167,9 +1167,9 @@ pub struct Eval {
 pub fn refresh(net: &Net, ka: &[u32], thr: &[u32], acc: &mut [i16; HALF]) {
     acc.copy_from_slice(&net.ft_b);
     for &r in ka {
-        #[cfg(feature = "dg_tied")]
+        #[cfg(feature = "tied")]
         let ri = if net.ka_compact { crate::tied_id::tied_id(r as usize) } else { r as usize };
-        #[cfg(not(feature = "dg_tied"))]
+        #[cfg(not(feature = "tied"))]
         let ri = r as usize;
         let w = &net.ft_w[ri * HALF..][..HALF];
         for j in 0..HALF {

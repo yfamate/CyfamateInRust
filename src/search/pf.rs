@@ -249,10 +249,9 @@ impl HwInfo {
 
     pub fn signature(&self, lp: bool, half: usize, hash_mb: usize) -> String {
         let isa = Self::isa_tag();
-        let net_tag = if cfg!(feature = "ferret_id") { "ferret" } else { "sirius" };
         let cl = self.line_step();
         format!(
-            "{}-{}-{isa}-{net_tag}-l1d{}k-l2{}k-l3{}k-cl{cl}-c{}-h{half}-lp{}-hash{hash_mb}",
+            "{}-{}-{isa}-l1d{}k-l2{}k-l3{}k-cl{cl}-c{}-h{half}-lp{}-hash{hash_mb}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             self.l1d_kb,
@@ -278,10 +277,9 @@ impl HwInfo {
             "t3"
         };
         let isa = Self::isa_tag();
-        let net_tag = if cfg!(feature = "ferret_id") { "ferret" } else { "sirius" };
         let cl = self.line_step();
         Some(format!(
-            "{}-{}-{isa}-{net_tag}-l1d{}k-l2{}k-l3{}k-cl{cl}-c{}-h{half}-lp{}-l3r{tier}",
+            "{}-{}-{isa}-l1d{}k-l2{}k-l3{}k-cl{cl}-c{}-h{half}-lp{}-l3r{tier}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             self.l1d_kb,

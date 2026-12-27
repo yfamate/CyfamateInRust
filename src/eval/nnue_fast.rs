@@ -502,17 +502,17 @@ impl<T: Copy> Drop for ABuf<T> {
 }
 
 pub struct FastNet {
-    #[cfg(feature = "dg3072")]
+    #[cfg(feature = "w3072")]
     pub psqt: Option<Box<Psqt>>,
-    #[cfg(feature = "dg3072")]
+    #[cfg(feature = "w3072")]
     pub psqt_ka_compact: bool,
-    #[cfg(feature = "dg3072")]
+    #[cfg(feature = "w3072")]
     pub psqt_rows: ABuf<i32>,
-    #[cfg(feature = "dg3072")]
+    #[cfg(feature = "w3072")]
     pub psqt_thr: ABuf<i32>,
-    #[cfg(feature = "dg_tied")]
+    #[cfg(feature = "tied")]
     pub ka_compact: bool,
-    #[cfg(feature = "dg_tied")]
+    #[cfg(feature = "tied")]
     pub ka_hm: bool,
     pub ple: Option<crate::ple::PleNet>,
     pub bias: ABuf<i16>,
@@ -523,7 +523,7 @@ pub struct FastNet {
     pub spill_rg: Vec<(u32, u32)>,
     pub res_k: usize,
     pub ft_i8: ABuf<i8>,
-    #[cfg(feature = "dg_tied")]
+    #[cfg(feature = "tied")]
     own: ABuf<i16>,
     pub ft_i16: ABuf<i16>,
     pub thr: ABuf<i8>,
@@ -563,7 +563,7 @@ const DC16: bool = DC && L1 == 16;
 
 fn fc0_order_shipped(net: &Net) -> Option<Vec<usize>> {
     const T: &[(u64, usize, &str)] = &[
-        (0x147fa91435a61def, 1024, include_str!("../data/fc0ord_ferret2048.txt")),
+        (0x147fa91435a61def, 1024, include_str!("../data/fc0ord_2048.txt")),
         (0xf1ac213d1c36d118, 512, include_str!("../data/fc0ord_sirius1024.txt")),
     ];
     let k = net.stacks[0].w0.iter().fold(0xcbf29ce484222325u64, |h, &w| (h ^ w as u8 as u64).wrapping_mul(0x100000001b3));
@@ -598,8 +598,8 @@ fn fc0_order(net: &Net) -> Vec<usize> {
 impl FastNet {
     pub fn new(net: Net) -> FastNet {
         let mut ord: Option<Vec<usize>> = cfg!(feature = "fc0s").then(|| fc0_order_shipped(&net).unwrap_or_else(|| fc0_order(&net)));
-        let Net { #[cfg(feature = "dg3072")] psqt, ka_compact, ka_hm, thr_map: net_thr_map, mut ft_b, mut ft_w, mut thr_w, mut stacks, gp, threat_hm, prog, progf, .. } = net;
-        #[cfg(not(feature = "dg_tied"))]
+        let Net { #[cfg(feature = "w3072")] psqt, ka_compact, ka_hm, thr_map: net_thr_map, mut ft_b, mut ft_w, mut thr_w, mut stacks, gp, threat_hm, prog, progf, .. } = net;
+        #[cfg(not(feature = "tied"))]
         let _ = (ka_compact, ka_hm);
         let (mut fc0_cut8, mut fc0_cut4) = (0usize, 0usize);
         if cfg!(feature = "fc0s") && !NGS {
@@ -676,15 +676,15 @@ impl FastNet {
         }
         let mut bias = ABuf::<i16>::zeroed(HALF);
         bias.copy_from_slice(&ft_b);
-        #[cfg(feature = "dg_tied")]
+        #[cfg(feature = "tied")]
         let (ft_w, ka_compact) = if ka_compact {
             (ft_w, true)
         } else {
-            let c = crate::tied_id::compact_checked(&ft_w, HALF).expect("dg_tied requires exactly tied HalfKA rows");
+            let c = crate::tied_id::compact_checked(&ft_w, HALF).expect("tied requires exactly tied HalfKA rows");
             (c, true)
         };
         let packed_ka_rows = ft_w.len() / HALF;
-        #[cfg(feature = "dg_tied")]
+        #[cfg(feature = "tied")]
         let own = {
             let mut o = ABuf::<i16>::zeroed(45 * HALF);
             o.copy_from_slice(&ft_w[crate::tied_id::STRIDE * HALF..crate::tied_id::COMPACT * HALF]);
@@ -946,7 +946,7 @@ impl FastNet {
             w2.push(w);
             b2.push(s.b2);
         }
-        #[cfg(feature = "dg3072")]
+        #[cfg(feature = "w3072")]
         let (psqt_ka_compact, psqt_rows) = if let Some(ref p) = psqt {
             let mut b = ABuf::<i32>::zeroed(p.rows.len());
             b.copy_from_slice(&p.rows);
@@ -954,7 +954,7 @@ impl FastNet {
         } else {
             (false, ABuf::<i32>::zeroed(0))
         };
-        #[cfg(feature = "dg3072")]
+        #[cfg(feature = "w3072")]
         let psqt_p2f: Vec<u32> = if psqt.is_some() {
             let mut m = vec![u32::MAX; THR_ROWS + 1];
             for ac in 0..TI_CLS {
@@ -981,9 +981,9 @@ impl FastNet {
         } else {
             Vec::new()
         };
-        #[cfg(feature = "dg3072")]
+        #[cfg(feature = "w3072")]
         let mut psqt_thr = ABuf::<i32>::zeroed(if psqt.is_some() { (THR_ROWS + 1) * 8 } else { 0 });
-        #[cfg(feature = "dg3072")]
+        #[cfg(feature = "w3072")]
         if let Some(ref p) = psqt {
             let ka_base = if p.ka_compact { 2322 } else { KA_ROWS };
             for (r, &fr) in psqt_p2f.iter().enumerate() {
@@ -992,7 +992,7 @@ impl FastNet {
                 }
             }
         }
-        #[cfg(feature = "dg3072")]
+        #[cfg(feature = "w3072")]
         if let Some(ref p) = psqt {
             let ka_base = if p.ka_compact { 2322 } else { KA_ROWS };
             for r in 0..THR_ROWS {
@@ -1048,7 +1048,7 @@ impl FastNet {
                 }
             }
         }
-        FastNet { #[cfg(feature = "dg3072")] psqt, #[cfg(feature = "dg3072")] psqt_ka_compact, #[cfg(feature = "dg3072")] psqt_rows, #[cfg(feature = "dg3072")] psqt_thr, #[cfg(feature = "dg_tied")] ka_compact, #[cfg(feature = "dg_tied")] ka_hm, ple, bias, ft8, ftres, fstride, spill, spill_rg, res_k: RES_K, ft_i8, #[cfg(feature = "dg_tied")] own, ft_i16, thr, fc0, fc0d, b0, fc1, fc1_i16, fc0_cut8, fc0_cut4, #[cfg(all(not(simd_native), simd_x2))] vnni: avx_vnni(), #[cfg(simd_native)] zmul: zmul(), b1, w2, b2, blk, gp, hm: threat_hm, thr_nz, thr_full, stacks, #[cfg(all(not(simd_native), simd_x2))] dcls, prog, progf, pbase, from_off, order, ppair }
+        FastNet { #[cfg(feature = "w3072")] psqt, #[cfg(feature = "w3072")] psqt_ka_compact, #[cfg(feature = "w3072")] psqt_rows, #[cfg(feature = "w3072")] psqt_thr, #[cfg(feature = "tied")] ka_compact, #[cfg(feature = "tied")] ka_hm, ple, bias, ft8, ftres, fstride, spill, spill_rg, res_k: RES_K, ft_i8, #[cfg(feature = "tied")] own, ft_i16, thr, fc0, fc0d, b0, fc1, fc1_i16, fc0_cut8, fc0_cut4, #[cfg(all(not(simd_native), simd_x2))] vnni: avx_vnni(), #[cfg(simd_native)] zmul: zmul(), b1, w2, b2, blk, gp, hm: threat_hm, thr_nz, thr_full, stacks, #[cfg(all(not(simd_native), simd_x2))] dcls, prog, progf, pbase, from_off, order, ppair }
     }
 
     #[inline(always)]
@@ -1100,7 +1100,7 @@ impl L {
 #[derive(Clone, Copy)]
 pub struct AccEntry {
     pub v: [[i16; HALF]; 2],
-    #[cfg(feature = "dg3072")]
+    #[cfg(feature = "w3072")]
     pub psqt: [[i32; 8]; 2],
     pub key: u64,
     pub ek: [[u32; 2]; 2],
@@ -1157,7 +1157,7 @@ fn thc_diff(old: &[u32], new: &[u32], rem: &mut L, add: &mut L) {
 #[derive(Clone, Copy)]
 struct Kinfo {
     base: u32,
-    #[cfg(feature = "dg_tied")]
+    #[cfg(feature = "tied")]
     m: bool,
     row: &'static [u16; E_KING + 81],
 }
@@ -1168,14 +1168,14 @@ fn kinfo(c: Color, ksq: usize) -> Kinfo {
     if m {
         k = mir(k);
     }
-    Kinfo::new(if cfg!(feature = "dg_tied") { 0 } else { E_KING as u32 * k as u32 }, m)
+    Kinfo::new(if cfg!(feature = "tied") { 0 } else { E_KING as u32 * k as u32 }, m)
 }
 impl Kinfo {
     #[inline(always)]
     fn new(base: u32, m: bool) -> Self {
         Kinfo {
             base,
-            #[cfg(feature = "dg_tied")]
+            #[cfg(feature = "tied")]
             m,
             row: if m { &MIRRORED } else { &PLAIN },
         }
@@ -1189,7 +1189,7 @@ fn koff(ki: Kinfo, b: usize) -> u32 {
 #[inline(always)]
 fn ka_board(ki: Kinfo, c: Color, pc: Piece, sq: usize) -> u32 {
     let id = koff(ki, bona_board(pc, sq, c));
-    if cfg!(feature = "dg_tied") && type_of(pc) == KING && color_of(pc) == c {
+    if cfg!(feature = "tied") && type_of(pc) == KING && color_of(pc) == c {
         id + 81
     } else {
         id
@@ -1203,10 +1203,10 @@ fn ka_hand(ki: Kinfo, c: Color, hc: Color, pt: u8, i: u32) -> u32 {
 }
 
 #[inline(always)]
-fn own_king(pc: Piece, c: Color) -> bool { cfg!(feature = "dg_tied") && type_of(pc) == KING && color_of(pc) == c }
+fn own_king(pc: Piece, c: Color) -> bool { cfg!(feature = "tied") && type_of(pc) == KING && color_of(pc) == c }
 #[inline(always)]
 unsafe fn own_row16(_net: &FastNet, _id: u32) -> *const i16 {
-    #[cfg(feature = "dg_tied")]
+    #[cfg(feature = "tied")]
     if _id != u32::MAX {
         return _net.own.ptr().add((_id as usize - crate::tied_id::STRIDE) * HALF);
     }
@@ -1232,11 +1232,11 @@ fn hand_diff(ki: Kinfo, c: Color, h0: &[Hand; 2], h1: &[Hand; 2], rem: &mut L, a
 }
 
 #[cfg(simd_native)]
-const TR: usize = if cfg!(any(feature = "n1024", feature = "w2048", feature = "dg3072")) { 16 } else if cfg!(feature = "w1792") { 14 } else { 24 };
+const TR: usize = if cfg!(any(feature = "w1024", feature = "w2048", feature = "w3072")) { 16 } else if cfg!(feature = "w1792") { 14 } else { 24 };
 #[cfg(all(not(simd_native), target_arch = "x86_64"))]
-const TR: usize = if cfg!(any(feature = "n1024", feature = "w2048", feature = "w1792")) { 8 } else { 6 };
+const TR: usize = if cfg!(any(feature = "w1024", feature = "w2048", feature = "w1792")) { 8 } else { 6 };
 #[cfg(all(not(simd_native), not(target_arch = "x86_64")))]
-const TR: usize = if cfg!(feature = "n1024") { 4 } else if cfg!(any(feature = "w2048", feature = "w1792")) { 8 } else { 6 };
+const TR: usize = if cfg!(feature = "w1024") { 4 } else if cfg!(any(feature = "w2048", feature = "w1792")) { 8 } else { 6 };
 const RES_B: usize = 128;
 const RES_N: usize = RES_B / 4 - 1;
 const _: () = assert!(RES_N < 256 && KA_ROWS < (1 << 24));
@@ -1708,7 +1708,7 @@ unsafe fn tiles<const FT8: bool, const FAST_PF: bool>(
     let h_thr = pfp.thr;
     for tile in 0..NTILE {
         let o = tile * TR * 32;
-        let (q0, q1) = if cfg!(feature = "ferret_id") {
+        let (q0, q1) = if HALF >= 2048 {
             (o + TR * 32, if tile + 1 < NTILE { o + 2 * TR * 32 } else { 0 })
         } else if tile == 0 {
             (TR * 32, HALF)
@@ -2731,9 +2731,9 @@ unsafe fn propagate_sparse8(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], stm
 
 #[inline(always)]
 unsafe fn head(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], pos: &Position) -> i32 {
-    #[cfg(feature = "dg3072")]
+    #[cfg(feature = "w3072")]
     let output = |b| propagate(net, b, acc, pos.side) + net.psqt.as_ref().map_or(0, |p| p.term(pos, net.hm, b));
-    #[cfg(not(feature = "dg3072"))]
+    #[cfg(not(feature = "w3072"))]
     let output = |b| propagate(net, b, acc, pos.side);
     let raw = output(s);
     if GPB_W != 0 && !NGS {
@@ -3750,7 +3750,7 @@ struct Prep {
     tdif: [bool; 2],
 }
 
-const FTSHIFT: bool = !cfg!(any(feature = "dg_tied", feature = "ngs", feature = "dg3072"));
+const FTSHIFT: bool = !cfg!(any(feature = "tied", feature = "ngs", feature = "w3072"));
 
 const NOCLS: u8 = 255;
 static FT_CLS: [u8; E_KING] = {
@@ -3852,7 +3852,7 @@ pub struct Evaluator<'a> {
     pub net: &'a FastNet,
     acc: ABuf<AccEntry>,
     finny: ABuf<FinnyEntry>,
-    #[cfg(feature = "dg_tied")]
+    #[cfg(feature = "tied")]
     mfinny: ABuf<FinnyEntry>,
     sc: Box<Scratch>,
     pub stats: [u64; 8],
@@ -4064,7 +4064,7 @@ unsafe fn thc_apply(net: &FastNet, thc: &ABuf<ThcEnt>, sc: &Scratch, c: usize, m
     }
 }
 
-#[cfg(feature = "dg_tied")]
+#[cfg(feature = "tied")]
 unsafe fn mfinny_update(net: &FastNet, mfinny: &ABuf<FinnyEntry>, c: Color, ksq: usize, board: &[Piece; 81], hand: &[Hand; 2], npc: u32, kr: &mut L, ka: &mut L) -> (*const i16, u32) {
     let ki = kinfo(c, ksq);
     let m = ki.m;
@@ -4131,13 +4131,13 @@ unsafe fn mfinny_update(net: &FastNet, mfinny: &ABuf<FinnyEntry>, c: Color, ksq:
     (e.acc.as_ptr(), own_row)
 }
 
-#[cfg(feature = "dg3072")]
+#[cfg(feature = "w3072")]
 #[inline(always)]
 unsafe fn psqt_add_row(net: &FastNet, dst: &mut [i32; 8], id: usize, sign: i32) {
     let base = if net.psqt_ka_compact {
-            #[cfg(feature = "dg_tied")]
+            #[cfg(feature = "tied")]
             { if net.ka_compact { id } else { crate::tied_id::tied_id(id) } }
-            #[cfg(not(feature = "dg_tied"))]
+            #[cfg(not(feature = "tied"))]
             {
                 let k = id / 2277;
                 let b = id % 2277;
@@ -4150,10 +4150,10 @@ unsafe fn psqt_add_row(net: &FastNet, dst: &mut [i32; 8], id: usize, sign: i32) 
     psqt_acc(dst, |v| if sign > 0 { v.add(p) } else { v.sub(p) });
 }
 
-#[cfg(all(feature = "dg3072", target_arch = "x86_64", target_feature = "avx2"))]
+#[cfg(all(feature = "w3072", target_arch = "x86_64", target_feature = "avx2"))]
 #[derive(Clone, Copy)]
 struct P8(core::arch::x86_64::__m256i);
-#[cfg(all(feature = "dg3072", target_arch = "x86_64", target_feature = "avx2"))]
+#[cfg(all(feature = "w3072", target_arch = "x86_64", target_feature = "avx2"))]
 impl P8 {
     #[inline(always)]
     unsafe fn load(p: *const i32) -> P8 { P8(core::arch::x86_64::_mm256_loadu_si256(p as *const _)) }
@@ -4164,10 +4164,10 @@ impl P8 {
     #[inline(always)]
     unsafe fn store(self, p: *mut i32) { core::arch::x86_64::_mm256_storeu_si256(p as *mut _, self.0) }
 }
-#[cfg(all(feature = "dg3072", not(all(target_arch = "x86_64", target_feature = "avx2"))))]
+#[cfg(all(feature = "w3072", not(all(target_arch = "x86_64", target_feature = "avx2"))))]
 #[derive(Clone, Copy)]
 struct P8([i32; 8]);
-#[cfg(all(feature = "dg3072", not(all(target_arch = "x86_64", target_feature = "avx2"))))]
+#[cfg(all(feature = "w3072", not(all(target_arch = "x86_64", target_feature = "avx2"))))]
 impl P8 {
     #[inline(always)]
     unsafe fn load(p: *const i32) -> P8 { P8(*(p as *const [i32; 8])) }
@@ -4178,11 +4178,11 @@ impl P8 {
     #[inline(always)]
     unsafe fn store(self, p: *mut i32) { *(p as *mut [i32; 8]) = self.0 }
 }
-#[cfg(feature = "dg3072")]
+#[cfg(feature = "w3072")]
 #[inline(always)]
 unsafe fn psqt_acc(dst: &mut [i32; 8], f: impl FnOnce(P8) -> P8) { f(P8::load(dst.as_ptr())).store(dst.as_mut_ptr()) }
 
-#[cfg(feature = "dg3072")]
+#[cfg(feature = "w3072")]
 #[inline(always)]
 unsafe fn psqt_thr_rows<const ADD: bool>(net: &FastNet, dst: &mut [i32; 8], l: &[u32]) {
     psqt_acc(dst, |mut v| {
@@ -4194,7 +4194,7 @@ unsafe fn psqt_thr_rows<const ADD: bool>(net: &FastNet, dst: &mut [i32; 8], l: &
     });
 }
 
-#[cfg(feature = "dg3072")]
+#[cfg(feature = "w3072")]
 #[inline(always)]
 unsafe fn psqt_compute_full_view(net: &FastNet, pos: &Position, c: Color, dst: &mut [i32; 8], ka: &mut L, thr: &L) {
     dst.fill(0);
@@ -4215,7 +4215,7 @@ impl<'a> Evaluator<'a> {
             Box::from_raw(alloc_zeroed(lay) as *mut Scratch)
         };
         let thc = ABuf::zeroed(if cfg!(feature = "thc") { 4 } else { 0 });
-        Evaluator { net, acc: ABuf::large(crate::position::MAX_STATES), finny: ABuf::large(2 * FINNY_BANK), #[cfg(feature = "dg_tied")] mfinny: ABuf::zeroed(4), sc, stats: [0; 8], ple_max: 0, fep: 0, thc }
+        Evaluator { net, acc: ABuf::large(crate::position::MAX_STATES), finny: ABuf::large(2 * FINNY_BANK), #[cfg(feature = "tied")] mfinny: ABuf::zeroed(4), sc, stats: [0; 8], ple_max: 0, fep: 0, thc }
     }
 
     pub fn clear(&mut self) {
@@ -4226,7 +4226,7 @@ impl<'a> Evaluator<'a> {
         for e in self.finny.iter_mut() {
             e.ok = false;
         }
-        #[cfg(feature = "dg_tied")]
+        #[cfg(feature = "tied")]
         for e in self.mfinny.iter_mut() {
             e.ok = false;
         }
@@ -4294,7 +4294,7 @@ impl<'a> Evaluator<'a> {
         let npc = npc_of(pos);
         for c in 0..2 {
             let h = finny(net, &self.finny, sc, c, pos.king[c], &pos.board, &pos.hand, npc);
-            #[cfg(feature = "dg3072")]
+            #[cfg(feature = "w3072")]
             if net.psqt.is_some() {
                 psqt_compute_full_view(net, pos, c, &mut e.psqt[c], &mut sc.kr, &sc.full[c]);
             }
@@ -4359,9 +4359,9 @@ impl<'a> Evaluator<'a> {
         let mo = [hm && hm_flag(king_old[0], BLACK), hm && hm_flag(king_old[1], WHITE)];
         let mc = [hm && hm_flag(kn[0], BLACK), hm && hm_flag(kn[1], WHITE)];
         let th_flip = [mo[0] != mc[0], mo[1] != mc[1]];
-        #[cfg(feature = "dg_tied")]
+        #[cfg(feature = "tied")]
         let ka_hm = net.ka_hm;
-        #[cfg(not(feature = "dg_tied"))]
+        #[cfg(not(feature = "tied"))]
         let ka_hm = hm;
         let ka_mo = [ka_hm && hm_flag(king_old[0], BLACK), ka_hm && hm_flag(king_old[1], WHITE)];
         let ka_mc = [ka_hm && hm_flag(kn[0], BLACK), ka_hm && hm_flag(kn[1], WHITE)];
@@ -4371,7 +4371,7 @@ impl<'a> Evaluator<'a> {
             if king_old[c] == kn[c] {
                 return false;
             }
-            if cfg!(feature = "dg_tied") {
+            if cfg!(feature = "tied") {
                 if king_old[c] >= 81 || kn[c] >= 81 { true } else { ka_flip[c] }
             } else {
                 true
@@ -4427,7 +4427,7 @@ impl<'a> Evaluator<'a> {
                 threat_full(net, pos, &mut sc.full);
             }
         });
-        #[cfg(feature = "dg3072")]
+        #[cfg(feature = "w3072")]
         if net.psqt.is_some() {
             for c in 0..2 {
                 for l in [&sc.add[c]] {
@@ -4511,7 +4511,7 @@ impl<'a> Evaluator<'a> {
         prof!(0, {
             threat_diff_sq::<NZ, N>(net, pos, &dsq, &dol, &dcu, N, cbb, [true; 2], mc, &mut sc.rem, &mut sc.add)
         });
-        #[cfg(feature = "dg3072")]
+        #[cfg(feature = "w3072")]
         if net.psqt.is_some() {
             for c in 0..2 {
                 for &id in sc.add[c].s() {
@@ -4550,7 +4550,7 @@ impl<'a> Evaluator<'a> {
             self.stats[7] += (sc.rem[c].n + sc.add[c].n) as u64;
             let z = std::ptr::null();
             prof!(1, apply(net, dst.v[c].as_mut_ptr(), src.v[c].as_ptr(), z, z, kr.s(), ka.s(), sc.rem[c].s(), sc.add[c].s()));
-            #[cfg(feature = "dg3072")]
+            #[cfg(feature = "w3072")]
             if net.psqt.is_some() {
                 let mut pv = src.psqt[c];
                 for &id in kr.s() { psqt_add_row(net, &mut pv, id as usize, -1); }
@@ -4581,7 +4581,7 @@ impl<'a> Evaluator<'a> {
             let d = dst.v[c].as_mut_ptr();
             if flip[c] {
                 self.stats[5] += 1;
-                #[cfg(feature = "dg_tied")]
+                #[cfg(feature = "tied")]
                 if !th_flip[c] && kn[c] < 81 && king_old[c] < 81 {
                     prof!(3, {
                         let mut ob = pos.board;
@@ -4603,7 +4603,7 @@ impl<'a> Evaluator<'a> {
                         apply(net, d, src.v[c].as_ptr(), ho, hn, &[old_own, 0, 0, 0][..1], &[new_own, 0, 0, 0][..1], sc.rem[c].s(), sc.add[c].s());
                     });
                     dst.ek[c] = ek[c];
-                    #[cfg(feature = "dg3072")]
+                    #[cfg(feature = "w3072")]
                     if net.psqt.is_some() {
                         threat_full(net, pos, &mut sc.full);
                         psqt_compute_full_view(net, pos, c, &mut dst.psqt[c], &mut sc.kr, &sc.full[c]);
@@ -4614,14 +4614,14 @@ impl<'a> Evaluator<'a> {
                     if !th_flip[c] {
                         threat_full(net, pos, &mut sc.full);
                     }
-                    #[cfg(feature = "dg_tied")]
+                    #[cfg(feature = "tied")]
                     let (h, own_opt) = if kn[c] < 81 {
                         let (base_h, own_row) = mfinny_update(net, &self.mfinny, c, kn[c], &pos.board, &pos.hand, npc, &mut sc.kr, &mut sc.ka);
                         (base_h, Some(own_row))
                     } else {
                         (finny(net, &self.finny, sc, c, kn[c], &pos.board, &pos.hand, npc), None)
                     };
-                    #[cfg(not(feature = "dg_tied"))]
+                    #[cfg(not(feature = "tied"))]
                     let (h, own_opt): (*const i16, Option<u32>) = (finny(net, &self.finny, sc, c, kn[c], &pos.board, &pos.hand, npc), None);
                     if cfg!(feature = "thc") {
                         let m = net.hm && hm_flag(kn[c], if c == 0 { BLACK } else { WHITE });
@@ -4637,13 +4637,13 @@ impl<'a> Evaluator<'a> {
                     }
                 });
                 dst.ek[c] = ek[c];
-                #[cfg(feature = "dg3072")]
+                #[cfg(feature = "w3072")]
                 if net.psqt.is_some() {
                     psqt_compute_full_view(net, pos, c, &mut dst.psqt[c], &mut sc.kr, &sc.full[c]);
                 }
                 continue;
             }
-            #[cfg(not(feature = "dg_tied"))]
+            #[cfg(not(feature = "tied"))]
             let _ = th_flip;
             for j in 0..2 {
                 if src.ek[c][j] != ek[c][j] {
@@ -4683,7 +4683,7 @@ impl<'a> Evaluator<'a> {
                 let [ho, hn] = [0, 1].map(|j| own_row16(net, sc.own[c][j]));
                 prof!(1, apply(net, d, src.v[c].as_ptr(), ho, hn, kr.s(), ka.s(), sc.rem[c].s(), sc.add[c].s()));
             }
-            #[cfg(feature = "dg3072")]
+            #[cfg(feature = "w3072")]
             if net.psqt.is_some() {
                 if reset[c] {
                     threat_full(net, pos, &mut sc.full);
@@ -4706,14 +4706,14 @@ impl<'a> Evaluator<'a> {
         let e = self.ensure(pos) as *const AccEntry;
         let stack = prof!(5, if NGS { net.prog_bucket(pos) } else { net.gp.stack(pos) });
         let raw = prof!(6, unsafe {
-            #[cfg(feature = "dg3072")]
+            #[cfg(feature = "w3072")]
             if net.psqt.is_some() && !NGS && GPB_W == 0 {
                 let pv = (((*e).psqt[pos.side][stack] as i64 - (*e).psqt[pos.side ^ 1][stack] as i64) / 2) as i32;
                 propagate(net, stack, &(*e).v, pos.side) + pv
             } else {
                 head(net, stack, &(*e).v, pos)
             }
-            #[cfg(not(feature = "dg3072"))]
+            #[cfg(not(feature = "w3072"))]
             head(net, stack, &(*e).v, pos)
         });
         let mut score = net.gp.score(pos, stack, raw);
@@ -4730,14 +4730,14 @@ impl<'a> Evaluator<'a> {
         let stack = prof!(5, if NGS { net.prog_bucket(pos) } else { stack });
         let e = self.ensure(pos) as *const AccEntry;
         let raw = prof!(6, unsafe {
-            #[cfg(feature = "dg3072")]
+            #[cfg(feature = "w3072")]
             if net.psqt.is_some() && !NGS && GPB_W == 0 {
                 let pv = (((*e).psqt[pos.side][stack] as i64 - (*e).psqt[pos.side ^ 1][stack] as i64) / 2) as i32;
                 propagate(net, stack, &(*e).v, pos.side) + pv
             } else {
                 head(net, stack, &(*e).v, pos)
             }
-            #[cfg(not(feature = "dg3072"))]
+            #[cfg(not(feature = "w3072"))]
             head(net, stack, &(*e).v, pos)
         });
         let mut score = net.gp.score(pos, stack, raw);

@@ -140,10 +140,10 @@ pub const PROD: Cfg = Cfg {
 };
 
 pub const OPT_NAMES: [&str; 19] = [
-    "Cyf_Mate_Enable", "Cyf_Zyf_Service", "Cyf_Mate_Hash", "Cyf_Mate_Threads", "Cyf_Zyf_Share", "Cyf_Zyf_Defense", "Cyf_Zyf_NP",
-    "Cyf_Zyf_Tonshi_Switch", "Pyf_TM_Tesuki_Ms", "Cyf_Zyf_Go_Jobs", "Cyf_Zyf_Job_Nodes", "Cyf_Zyf_Job_Ms", "Cyf_Zyf_Cands",
-    "Cyf_Zyf_PV_Plies", "Cyf_Zyf_Min_Depth", "Cyf_Zyf_Defense_Jobs", "Cyf_Zyf_Defense_Ms", "Cyf_Zyf_Defense_Nodes",
-    "Cyf_Zyf_Safe_Order",
+    "Zyf_Mate_Enable", "Zyf_Service", "Zyf_Mate_Hash", "Zyf_Mate_Threads", "Zyf_Share", "Zyf_Defense", "Zyf_NP",
+    "Zyf_Tonshi_Switch", "Pyf_TM_Tesuki_Ms", "Zyf_Go_Jobs", "Zyf_Job_Nodes", "Zyf_Job_Ms", "Zyf_Cands",
+    "Zyf_PV_Plies", "Zyf_Min_Depth", "Zyf_Defense_Jobs", "Zyf_Defense_Ms", "Zyf_Defense_Nodes",
+    "Zyf_Safe_Order",
 ];
 
 static CFG: Mutex<Cfg> = Mutex::new(PROD);

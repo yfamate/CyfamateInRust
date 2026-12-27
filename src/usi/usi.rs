@@ -13,7 +13,7 @@ static QUIET_BM: AtomicBool = AtomicBool::new(false);
 
 const OPTS: [(&str, &str, &str); 27] = [
     ("Threads", "spin min 1 max 1024", "2"),
-    ("USI_Ponder", "check", if cfg!(feature = "ferret_id") { "true" } else { "false" }),
+    ("USI_Ponder", "check", if cfg!(any(feature = "ferret", feature = "w2048", feature = "w3072")) { "true" } else { "false" }),
     ("Stochastic_Ponder", "check", "true"),
     ("DepthLimit", "spin min 0 max 2147483647", "0"),
     ("NodesLimit", "spin min 0 max 9223372036854775807", "0"),
@@ -24,7 +24,7 @@ const OPTS: [(&str, &str, &str); 27] = [
     ("ResignValue", "spin min 0 max 99999", "99999"),
     ("MaxMovesToDraw", "spin min 0 max 100000", "320"),
     ("PvInterval", "spin min 0 max 100000000", "300"),
-    ("Cyf_Mate_Threads", "spin min 0 max 64", "0"),
+    ("Zyf_Mate_Threads", "spin min 0 max 64", "0"),
     ("NetworkDelay","spin min 0 max 10000", "10"),
     ("NetworkDelay2", "spin min 0 max 10000", "120"),
     ("MinimumThinkingTime", "spin min 1 max 100000", "100"),
@@ -65,7 +65,7 @@ fn option_ok(k: &str, v: &str) -> bool {
 }
 
 fn opt_dev(n: &str) -> bool {
-    n.starts_with("Cyf_") || n.starts_with("Pyf_")
+    n.starts_with("Cyf_") || n.starts_with("Zyf_") || n.starts_with("Pyf_")
 }
 
 fn known(k: &str) -> bool {
@@ -797,13 +797,13 @@ impl Engine {
         w.tune = crate::tune::Tune::from_lookup(tune_get);
         let mut tk = crate::tm::TMPC;
         crate::tune::apply_tm(&mut tk, tune_get);
-        w.tms.sharp_mode = tune_get("Cyf_SharpMode", 0);
-        w.tms.mom_mode = tune_get("Cyf_MomMode", 0);
-        w.tms.gap_scale_x10 = tune_get("Cyf_SharpGapScale", 1129);
-        w.tms.spread_scale_cp = tune_get("Cyf_SharpSpreadScale", 150);
-        w.tms.lead_scale_cp = tune_get("Cyf_TaLeadScale", 1200);
-        w.tms.ta_ceil = tune_get("Cyf_TaCeil", 322);
-        w.tms.ta_floor = tune_get("Cyf_TaFloor", 1515);
+        w.tms.sharp_mode = tune_get("Pyf_SharpMode", 0);
+        w.tms.mom_mode = tune_get("Pyf_MomMode", 0);
+        w.tms.gap_scale_x10 = tune_get("Pyf_SharpGapScale", 1129);
+        w.tms.spread_scale_cp = tune_get("Pyf_SharpSpreadScale", 150);
+        w.tms.lead_scale_cp = tune_get("Pyf_TaLeadScale", 1200);
+        w.tms.ta_ceil = tune_get("Pyf_TaCeil", 322);
+        w.tms.ta_floor = tune_get("Pyf_TaFloor", 1515);
         tk[crate::tm::MTT] = self.int(if us == BLACK { "MinimumThinkingTime_S" } else { "MinimumThinkingTime_G" }) as i32;
         let use_tm = !(g.movetime > 0 || g.depth > 0 || g.nodes > 0 || g.infinite);
         let mut mlh = 0;
@@ -1060,8 +1060,12 @@ fn print_usi() {
         "id name {}",
         if cfg!(cyf_universal) {
             "ジャンカルロ・スーパー総一郎Re:SIMD・フィジケラ"
-        } else if cfg!(feature = "ferret_id") {
+        } else if cfg!(feature = "ferret") {
             "Ferret"
+        } else if cfg!(feature = "w3072") {
+            "3072"
+        } else if cfg!(feature = "w2048") {
+            "2048"
         } else if cfg!(feature = "sirius") {
             "Sirius"
         } else if cfg!(feature = "ngsv5b") {
@@ -1079,7 +1083,7 @@ fn print_usi() {
         if cfg!(feature = "sirius") && (n.ends_with("_S") || n.ends_with("_G")) {
             continue;
         }
-        if cfg!(feature = "release") && opt_dev(n) || n == "Cyf_Mate_Threads" && !cfg!(feature = "zyf") {
+        if cfg!(feature = "release") && opt_dev(n) || n == "Zyf_Mate_Threads" && !cfg!(feature = "zyf") {
             continue;
         }
         if n == "EvalDir" {
@@ -1198,7 +1202,8 @@ pub fn run(first: Option<String>) {
             "setoption" => {
                 let (mut name, v) = parse_setoption(&line);
                 if cfg!(feature = "sirius") && name.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("Sirius_")) {
-                    name = format!("Cyf_{}", &name[7..]);
+                    let rest = name[7..].to_string();
+                    name = ["Cyf_", "Zyf_", "Pyf_"].iter().map(|p| format!("{p}{rest}")).find(|n| known(n)).unwrap_or(format!("Cyf_{rest}"));
                 }
                 let k = name.to_ascii_lowercase();
                 if known(&k) {
