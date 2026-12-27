@@ -1065,6 +1065,9 @@ impl<'a> Worker<'a> {
             self.calls = 512;
             return;
         }
+        if let Some(p) = crate::pftune::tick(self.nodes) {
+            self.pfp = p;
+        }
         let e = now_ms() as i64 - START_MS.load(Relaxed) as i64;
         if !STOP.load(Relaxed) && self.held.is_some() && self.last_pv_ms + self.pv_iv <= e as u64 {
             println!("{}", self.held.take().unwrap());
@@ -2492,6 +2495,9 @@ impl<'a> Worker<'a> {
             if self.verbose {
                 println!("info string sp drawsign me={} draw {}", if me == BLACK { "b" } else { "w" }, dv);
             }
+        }
+        if self.idx == 0 {
+            crate::pftune::begin();
         }
         self.pfp = crate::pf::get();
         self.h.low_ply.fill(80);

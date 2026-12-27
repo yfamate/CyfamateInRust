@@ -351,6 +351,9 @@ impl Engine {
         let mb = self.int("USI_Hash").max(1) as usize;
         if let Some(net) = self.net.clone() {
             crate::pf::init(net.thr.lp, crate::nnue::HALF, mb);
+            if cfg!(feature = "tournament") || (std::env::var_os("CYF_PF_PROFILE").is_none() && std::env::var("CYF_PFTUNE").map_or(true, |x| x != "0")) {
+                crate::pftune::enable();
+            }
             if self.w.is_none() || self.hash_mb != mb || self.threads != nt {
                 let tms = self.w.as_ref().map(|w| w.tms.clone()).unwrap_or_default();
                 self.w = None;

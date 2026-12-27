@@ -117,6 +117,8 @@ mod vsort32;
 mod vsort;
 #[path = "search/pf.rs"]
 mod pf;
+#[path = "search/pftune.rs"]
+mod pftune;
 #[path = "search/mate.rs"]
 mod mate;
 #[path = "search/tm.rs"]
