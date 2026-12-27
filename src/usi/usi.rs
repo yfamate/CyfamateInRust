@@ -999,6 +999,14 @@ impl Engine {
                             w.pos.undo_move(gm);
                         }
                     }
+                    #[cfg(feature = "gpstat")]
+                    if !QUIET_BM.load(Relaxed) {
+                        let (rb, gc) = w.gp_report();
+                        println!(
+                            "info string gpstat root {} {} {} {} {} {} {} {} {}",
+                            rb, gc[0], gc[1], gc[2], gc[3], gc[4], gc[5], gc[6], gc[7]
+                        );
+                    }
                     if !QUIET_BM.load(Relaxed) {
                         let p = if cl::is_ok(pm) { format!(" ponder {}", move_usi(pm)) } else { String::new() };
                         println!("bestmove {}{}", cl::usi(gm), p);

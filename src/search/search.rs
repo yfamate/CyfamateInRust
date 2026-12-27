@@ -414,6 +414,8 @@ pub struct Worker<'a> {
     pub pv_sent: bool,
     held: Option<String>,
     pfp: crate::pf::PfProfile,
+    #[cfg(feature = "gpstat")]
+    pub gp_cnt: [u64; 8],
 }
 
 unsafe impl Send for Worker<'_> {}
@@ -521,6 +523,8 @@ impl<'a> Worker<'a> {
             pv_sent: false,
             held: None,
             pfp: crate::pf::get(),
+            #[cfg(feature = "gpstat")]
+            gp_cnt: [0; 8],
         }
     }
 
@@ -532,6 +536,17 @@ impl<'a> Worker<'a> {
     }
 
     pub fn total_nodes(&self) -> u64 { self.nodes + (1..self.nthreads).map(|i| NODES_PUB[i].load(Relaxed)).sum::<u64>() }
+
+    #[cfg(feature = "gpstat")]
+    pub fn gp_report(&self) -> (usize, [u64; 8]) {
+        let mut c = self.gp_cnt;
+        for h in &self.helpers {
+            for i in 0..8 {
+                c[i] += h.gp_cnt[i];
+            }
+        }
+        (self.ev.net.gp.stack(&self.pos).min(7), c)
+    }
 
     fn prep_from(&mut self, m: &Worker<'a>) {
         self.pos.copy_from(&m.pos);
@@ -546,6 +561,10 @@ impl<'a> Worker<'a> {
         self.verbose = false;
         self.nthreads = m.nthreads;
         self.pfp = m.pfp;
+        #[cfg(feature = "gpstat")]
+        {
+            self.gp_cnt = [0; 8];
+        }
     }
 
     #[inline(always)]
@@ -595,6 +614,10 @@ impl<'a> Worker<'a> {
     #[inline(always)]
     fn evaluate(&mut self) -> i32 {
         debug_assert_eq!(self.gpb, self.ev.net.gp.stack(&self.pos));
+        #[cfg(feature = "gpstat")]
+        {
+            self.gp_cnt[self.gpb.min(7)] += 1;
+        }
         let v = self.ev.evaluate_st(&self.pos, self.gpb).score;
         tr!(self, "V {}", v);
         v
@@ -2474,6 +2497,10 @@ impl<'a> Worker<'a> {
         self.nodes = 0;
         self.calls = 0;
         self.search_end = 0;
+        #[cfg(feature = "gpstat")]
+        {
+            self.gp_cnt = [0; 8];
+        }
         self.rec5 = tm::Rec5::default();
         unsafe {
             for i in 0..STACK_N {
