@@ -149,6 +149,8 @@ impl Ctx {
         };
         let mut f: Bb = 0;
         let mut f_init = false;
+        let mut att_steps: Bb = 0;
+        let mut att_steps_init = false;
         let mut openers: Bb = 0;
         let mut openers_init = false;
         let mut def_pin_bb: Bb = 0;
@@ -171,9 +173,19 @@ impl Ctx {
                     continue;
                 }
             }
-            if (tb & king_ring) != 0 {
-                let (excl, occ_mv) = if from != DROP_FROM { (sqbb(from), occ_k & !sqbb(from)) } else { (0, occ_k) };
-                if !p.is_attacked_excl(to, att, occ_mv, excl) {
+            if from == DROP_FROM && tb & king_ring != 0 {
+                if !att_steps_init { att_steps_init = true; att_steps = p.all_step_att(att); }
+                if att_steps & tb == 0 && !p.slide_att_occ(to, att, occ_k) {
+                    #[cfg(debug_assertions)]
+                    {
+                        let u = p.make(m);
+                        debug_assert!(!p.is_mated(), "false undefended king-capture rejection");
+                        p.unmake(&u);
+                    }
+                    continue;
+                }
+            } else if (tb & king_ring) != 0 {
+                if !p.is_attacked_excl(to, att, occ_k & !sqbb(from), sqbb(from)) {
                     #[cfg(debug_assertions)]
                     {
                         let u = p.make(m);
@@ -206,7 +218,8 @@ impl Ctx {
                 f_init = true;
                 let ring = king_ring & !at!(p.occc, def);
                 if ring != 0 {
-                    for r in Sqs(ring & !p.all_step_att(att)) {
+                    if !att_steps_init { att_steps_init = true; att_steps = p.all_step_att(att); }
+                    for r in Sqs(ring & !att_steps) {
                         if !p.slide_att_occ(r, att, occ_k) { f |= sqbb(r); }
                     }
                 }
@@ -232,7 +245,7 @@ impl Ctx {
                         let ln = p.lances(att);
                         let bh = p.sld(att);
                         for r in Sqs(f) {
-                            let snipers = (rd & at!(TAB.orthbb, r)) | (ln & at!(TAB.lance_in_bb, att, r));
+                            let snipers = (rd & at!(TAB.orthbb, r)) | (ln & at!(TAB.lance_in_bb, r, att));
                             if snipers != 0 {
                                 for sq in Sqs(snipers) {
                                     let btw = at!(TAB.between, r, sq) & occ_k;

@@ -501,6 +501,7 @@ impl<T: Copy> Drop for ABuf<T> {
     }
 }
 
+#[repr(align(128))]
 pub struct FastNet {
     #[cfg(feature = "w3072")]
     pub psqt: Option<Box<Psqt>>,
@@ -1360,6 +1361,7 @@ mod sp {
         pub const R: usize = 12;
     }
     use v::V;
+    const PF_TILE: usize = if cfg!(simd_native) { 2 } else { 1 };
     const SRC_PF: bool = !cfg!(simd_native);
     #[inline(always)]
     unsafe fn l16(p: *const i16, i: usize) -> V { v::load(p.add(i) as *const _) }
@@ -1407,8 +1409,8 @@ mod sp {
         }
         let pf = |q: *const i8| {
             if NEXT {
-                let mut b = R * W;
-                while b < 2 * R * W {
+                let mut b = PF_TILE * R * W;
+                while b < (PF_TILE + 1) * R * W {
                     _mm_prefetch::<_MM_HINT_T0>(q.add(if L == 0 { b } else { b.min(HALF - 64 - o) }));
                     b += 64;
                 }
@@ -1511,7 +1513,7 @@ mod sp {
             if end {
                 last();
             }
-            if AHEAD && !end {
+            if AHEAD && i + PF_TILE < N + (L != 0) as usize {
                 tile::<{ v::R }, THC, true, PAIR>(io, p, m, fix, i * v::R * W);
             } else {
                 tile::<{ v::R }, THC, false, PAIR>(io, p, m, fix, i * v::R * W);
@@ -2851,7 +2853,19 @@ unsafe fn tail(net: &FastNet, s: usize, h: __m512i) -> i32 {
     let b1 = net.b1.get_unchecked(s).as_ptr() as *const __m512i;
     let z = _mm512_setzero_si512();
     #[cfg(simd_native)]
-    let q = {
+    let q = if net.zmul {
+        use core::arch::x86_64::*;
+        let mut q: [__m512i; 4] = std::array::from_fn(|k| _mm512_loadu_si512(b1.add(k) as *const _));
+        let mut t = [z; 4];
+        for j in (0..L1P / 4).step_by(2) {
+            let (i0, i1) = (_mm512_set1_epi32(x1.0[j] as i32), _mm512_set1_epi32(x1.0[j + 1] as i32));
+            for k in 0..4 {
+                q[k] = _mm512_dpbusd_epi32(q[k], i0, _mm512_load_si512(w1.add(j * 4 + k) as *const _));
+                t[k] = _mm512_dpbusd_epi32(t[k], i1, _mm512_load_si512(w1.add(j * 4 + 4 + k) as *const _));
+            }
+        }
+        std::array::from_fn::<_, 4, _>(|k| _mm512_add_epi32(q[k], t[k]))
+    } else {
         use core::arch::x86_64::*;
         let (w1, b1) = (w1 as *const __m256i, b1 as *const __m256i);
         let mut q: [__m256i; 8] = std::array::from_fn(|k| _mm256_loadu_si256(b1.add(k)));
@@ -3002,6 +3016,9 @@ unsafe fn tail(net: &FastNet, s: usize, h: __m512i) -> i32 {
             ];
             let p = f(p, a, 2);
             [_mm256_dpbusd_epi32(p[0], x0, _mm256_load_si256(w2.add(4))), p[1]]
+        } else if net.zmul {
+            let p = _mm512_dpbusd_epi32(_mm512_setzero_si512(), a, _mm512_load_si512(w2 as *const _));
+            [_mm512_castsi512_si256(p), _mm512_extracti64x4_epi64::<1>(p)]
         } else {
             f([z; 2], a, 0)
         };
@@ -3727,6 +3744,7 @@ fn threat_diff_sq<const NZ: bool, const N: usize>(net: &FastNet, pos: &Position,
     }
 }
 
+#[repr(align(128))]
 pub struct Scratch {
     own: [[u32; 2]; 2],
     rem: [L; 2],

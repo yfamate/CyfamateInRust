@@ -108,11 +108,11 @@ pub static AC_PC: [u8; 32] = {
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
 pub struct Step5 {
-    pub fwd1: Bb,
-    pub fdiag: Bb,
-    pub sb_orth: Bb,
-    pub bdiag: Bb,
-    pub kjump: Bb,
+    pub fwd1: [Bb; 2],
+    pub fdiag: [Bb; 2],
+    pub sb_orth: [Bb; 2],
+    pub bdiag: [Bb; 2],
+    pub kjump: [Bb; 2],
 }
 
 pub static SQBB: [Bb; 81] = {
@@ -223,6 +223,11 @@ mod hq {
         join(_mm256_or_si256(both(o, &r.0[0]), both(o, &r.0[1])))
     }
     #[inline(always)]
+    pub unsafe fn file_diag(f: &Rays, d: &Rays2, occ: Bb) -> Bb {
+        let o = board(occ);
+        join(_mm256_or_si256(both(o, f), _mm256_or_si256(both(o, &d.0[0]), both(o, &d.0[1]))))
+    }
+    #[inline(always)]
     pub unsafe fn hits_one(r: &Rays, occ: Bb, mask: Bb) -> bool {
         _mm256_testz_si256(both(board(occ), r), board(mask)) == 0
     }
@@ -295,7 +300,7 @@ pub struct Tab {
     pub raybb: [[Bb; 8]; 81],
     pub file_rays: [Rays; 81],
     pub diag_rays: [Rays2; 81],
-    pub lance_in_bb: [[Bb; 81]; 2],
+    pub lance_in_bb: [[Bb; 2]; 81],
     pub lance_out_bb: [[Bb; 81]; 2],
     pub stepbb: [[Bb; 81]; 2],
     pub mvstbb: [[[Bb; 81]; 15]; 2],
@@ -318,7 +323,7 @@ pub struct Tab {
     pub mv_stn: [[[u8; 81]; 15]; 2],
     pub mv_sdir: [[[u8; 4]; 15]; 2],
     pub mv_sdn: [[u8; 15]; 2],
-    pub step5: [[Step5; 81]; 2],
+    pub step5: [Step5; 81],
     pub chk_src_l: [[Bb; 81]; 2],
     pub chk_src_n: [[Bb; 81]; 2],
     pub chk_src_s: [[Bb; 81]; 2],
@@ -343,7 +348,7 @@ pub struct Pos {
     pub ksq: [i8; 2],
     pub bkey: u64,
     pub occc: [Bb; 2],
-    pub abb: [[Bb; 10]; 2],
+    pub abb: [[Bb; 2]; 10],
 }
 
 #[derive(Clone, Copy)]
@@ -410,8 +415,8 @@ fn build_tables(t: &mut Tab) {
         t.diagbb[s] = t.raybb[s][4] | t.raybb[s][5] | t.raybb[s][6] | t.raybb[s][7];
         t.file_rays[s] = make_rays(t.raybb[s][1], t.raybb[s][0]);
         t.diag_rays[s] = Rays2([make_rays(t.raybb[s][7], t.raybb[s][4]), make_rays(t.raybb[s][6], t.raybb[s][5])]);
-        t.lance_in_bb[0][s] = t.raybb[s][1];
-        t.lance_in_bb[1][s] = t.raybb[s][0];
+        t.lance_in_bb[s][0] = t.raybb[s][1];
+        t.lance_in_bb[s][1] = t.raybb[s][0];
         t.lance_out_bb[0][s] = t.raybb[s][0];
         t.lance_out_bb[1][s] = t.raybb[s][1];
         t.filebb[c as usize] |= sqbb_const(s as i32);
@@ -516,22 +521,23 @@ fn build_tables(t: &mut Tab) {
         }
         for s in 0..81usize {
             let (r, c) = (s as i32 / 9, s as i32 % 9);
-            let mut m = Step5 { fwd1: 0, fdiag: 0, sb_orth: 0, bdiag: 0, kjump: 0 };
+            let mut m: (Bb, Bb, Bb, Bb, Bb) = (0, 0, 0, 0, 0);
             let add = | dst: &mut Bb, dr: i32, dc: i32 | {
                 let (qr, qc) = (r - sgn * dr, c - sgn * dc);
                 if on(qr, qc) { *dst |= sqbb_const(qr * 9 + qc); }
             };
-            add(&mut m.fwd1, -1, 0);
-            add(&mut m.fdiag, -1, -1);
-            add(&mut m.fdiag, -1, 1);
-            add(&mut m.sb_orth, 0, -1);
-            add(&mut m.sb_orth, 0, 1);
-            add(&mut m.sb_orth, 1, 0);
-            add(&mut m.bdiag, 1, -1);
-            add(&mut m.bdiag, 1, 1);
-            add(&mut m.kjump, -2, -1);
-            add(&mut m.kjump, -2, 1);
-            t.step5[by][s] = m;
+            add(&mut m.0, -1, 0);
+            add(&mut m.1, -1, -1);
+            add(&mut m.1, -1, 1);
+            add(&mut m.2, 0, -1);
+            add(&mut m.2, 0, 1);
+            add(&mut m.2, 1, 0);
+            add(&mut m.3, 1, -1);
+            add(&mut m.3, 1, 1);
+            add(&mut m.4, -2, -1);
+            add(&mut m.4, -2, 1);
+            let n = &mut t.step5[s];
+            (n.fwd1[by], n.fdiag[by], n.sb_orth[by], n.bdiag[by], n.kjump[by]) = (m.0, m.1, m.2, m.3, m.4);
         }
     }
     for by in 0..2usize {
@@ -539,7 +545,7 @@ fn build_tables(t: &mut Tab) {
         let zone = t.zone_bb[by];
         for dk in 0..81usize {
             let gold_dk = t.mvstbb[def][GOLD as usize][dk];
-            let lance_dk = t.lance_in_bb[by][dk];
+            let lance_dk = t.lance_in_bb[dk][by];
             let knight_dk = t.mvstbb[def][KNIGHT as usize][dk];
             let silver_dk = t.mvstbb[def][SILVER as usize][dk];
             for s in 0..81usize {
@@ -563,21 +569,21 @@ fn char_type(c: u8) -> i32 {
 
 impl Pos {
     pub fn empty() -> Pos {
-        Pos { b: [0; 81], hand: [[0; 8]; 2], side: 0, ksq: [-1; 2], bkey: 0, occc: [0; 2], abb: [[0; 10]; 2] }
+        Pos { b: [0; 81], hand: [[0; 8]; 2], side: 0, ksq: [-1; 2], bkey: 0, occc: [0; 2], abb: [[0; 2]; 10] }
     }
 
-    #[inline(always)] pub unsafe fn pawns(&self, c: i32) -> Bb { *self.abb.get_unchecked(c as usize).get_unchecked(AC_PAWN) }
-    #[inline(always)] pub unsafe fn lances(&self, c: i32) -> Bb { *self.abb.get_unchecked(c as usize).get_unchecked(AC_LANCE) }
-    #[inline(always)] pub unsafe fn knights(&self, c: i32) -> Bb { *self.abb.get_unchecked(c as usize).get_unchecked(AC_KNIGHT) }
-    #[inline(always)] pub unsafe fn silvers(&self, c: i32) -> Bb { *self.abb.get_unchecked(c as usize).get_unchecked(AC_SILVER) }
-    #[inline(always)] pub unsafe fn golds(&self, c: i32) -> Bb { *self.abb.get_unchecked(c as usize).get_unchecked(AC_GOLD) }
+    #[inline(always)] pub unsafe fn pawns(&self, c: i32) -> Bb { *self.abb.get_unchecked(AC_PAWN).get_unchecked(c as usize) }
+    #[inline(always)] pub unsafe fn lances(&self, c: i32) -> Bb { *self.abb.get_unchecked(AC_LANCE).get_unchecked(c as usize) }
+    #[inline(always)] pub unsafe fn knights(&self, c: i32) -> Bb { *self.abb.get_unchecked(AC_KNIGHT).get_unchecked(c as usize) }
+    #[inline(always)] pub unsafe fn silvers(&self, c: i32) -> Bb { *self.abb.get_unchecked(AC_SILVER).get_unchecked(c as usize) }
+    #[inline(always)] pub unsafe fn golds(&self, c: i32) -> Bb { *self.abb.get_unchecked(AC_GOLD).get_unchecked(c as usize) }
     #[inline(always)] pub unsafe fn sld(&self, c: i32) -> Bb {
-        let a = self.abb.get_unchecked(c as usize);
-        *a.get_unchecked(AC_BISHOP) | *a.get_unchecked(AC_HORSE)
+        let a = |i: usize| *self.abb.get_unchecked(i).get_unchecked(c as usize);
+        a(AC_BISHOP) | a(AC_HORSE)
     }
     #[inline(always)] pub unsafe fn rd(&self, c: i32) -> Bb {
-        let a = self.abb.get_unchecked(c as usize);
-        *a.get_unchecked(AC_ROOK) | *a.get_unchecked(AC_DRAGON)
+        let a = |i: usize| *self.abb.get_unchecked(i).get_unchecked(c as usize);
+        a(AC_ROOK) | a(AC_DRAGON)
     }
 
     pub fn parse(sfen: &str) -> Option<Pos> {
@@ -636,7 +642,7 @@ impl Pos {
             if pc == 0 { continue; }
             let (c, m) = (pcolor(pc) as usize, sqbb(s as i32));
             self.occc[c] |= m;
-            self.abb[c][AC_PC[pc as usize] as usize] |= m;
+            self.abb[AC_PC[pc as usize] as usize][c] |= m;
             if ptype(pc) == KING { self.ksq[c] = s as i8; }
             b ^= t.z_piece[pc as usize][s];
         }
@@ -696,32 +702,32 @@ impl Pos {
 
     #[inline(always)]
     pub unsafe fn step_attackers_bb<const INC_KING: bool>(&self, sq: i32, by: i32) -> Bb {
-        let a = self.abb.get_unchecked(by as usize);
-        let m = TAB.step5.get_unchecked(by as usize).get_unchecked(sq as usize);
-        let k = if INC_KING { *a.get_unchecked(AC_KING) } else { 0 };
-        let gk = *a.get_unchecked(AC_GOLD) | k;
-        let ghk = gk | *a.get_unchecked(AC_HORSE);
-        let s = *a.get_unchecked(AC_SILVER);
-        let d = *a.get_unchecked(AC_DRAGON);
-        ((*a.get_unchecked(AC_PAWN) | s | ghk) & m.fwd1)
-            | ((gk | s | d) & m.fdiag)
-            | (ghk & m.sb_orth)
-            | ((s | k | d) & m.bdiag)
-            | (*a.get_unchecked(AC_KNIGHT) & m.kjump)
+        let a = |i: usize| *self.abb.get_unchecked(i).get_unchecked(by as usize);
+        let m = TAB.step5.get_unchecked(sq as usize);
+        let k = if INC_KING { a(AC_KING) } else { 0 };
+        let gk = a(AC_GOLD) | k;
+        let ghk = gk | a(AC_HORSE);
+        let s = a(AC_SILVER);
+        let d = a(AC_DRAGON);
+        ((a(AC_PAWN) | s | ghk) & *m.fwd1.get_unchecked(by as usize))
+            | ((gk | s | d) & *m.fdiag.get_unchecked(by as usize))
+            | (ghk & *m.sb_orth.get_unchecked(by as usize))
+            | ((s | k | d) & *m.bdiag.get_unchecked(by as usize))
+            | (a(AC_KNIGHT) & *m.kjump.get_unchecked(by as usize))
     }
 
     #[inline(always)]
     pub unsafe fn all_step_att(&self, by: i32) -> Bb {
-        let a = self.abb.get_unchecked(by as usize);
-        let k = *a.get_unchecked(AC_KING);
-        let gk = *a.get_unchecked(AC_GOLD) | k;
-        let ghk = gk | *a.get_unchecked(AC_HORSE);
-        let s = *a.get_unchecked(AC_SILVER);
-        let d = *a.get_unchecked(AC_DRAGON);
-        let fwd = *a.get_unchecked(AC_PAWN) | s | ghk;
+        let a = |i: usize| *self.abb.get_unchecked(i).get_unchecked(by as usize);
+        let k = a(AC_KING);
+        let gk = a(AC_GOLD) | k;
+        let ghk = gk | a(AC_HORSE);
+        let s = a(AC_SILVER);
+        let d = a(AC_DRAGON);
+        let fwd = a(AC_PAWN) | s | ghk;
         let fd = gk | s | d;
         let bd = s | k | d;
-        let kn = *a.get_unchecked(AC_KNIGHT);
+        let kn = a(AC_KNIGHT);
         let lr = ((ghk & NOT_COL0) >> 1) | ((ghk & NOT_COL8) << 1);
         if by == BLACK {
             ((fwd >> 9)
@@ -748,7 +754,7 @@ impl Pos {
 
     #[inline(always)]
     pub unsafe fn slide_att_occ(&self, sq: i32, by: i32, occ: Bb) -> bool {
-        let orth_c = (self.rd(by) & at!(TAB.orthbb, sq)) | (self.lances(by) & at!(TAB.lance_in_bb, by, sq));
+        let orth_c = (self.rd(by) & at!(TAB.orthbb, sq)) | (self.lances(by) & at!(TAB.lance_in_bb, sq, by));
         if orth_c != 0 && orth_hits(sq, occ, orth_c) { return true; }
         let bh = self.sld(by) & at!(TAB.diagbb, sq);
         bh != 0 && diag_hits(sq, occ, bh)
@@ -756,7 +762,7 @@ impl Pos {
     #[inline(always)]
     pub unsafe fn is_attacked_excl(&self, sq: i32, by: i32, occ: Bb, excl: Bb) -> bool {
         if (self.step_attackers_bb::<true>(sq, by) & !excl) != 0 { return true; }
-        let orth_c = ((self.rd(by) & at!(TAB.orthbb, sq)) | (self.lances(by) & at!(TAB.lance_in_bb, by, sq))) & !excl;
+        let orth_c = ((self.rd(by) & at!(TAB.orthbb, sq)) | (self.lances(by) & at!(TAB.lance_in_bb, sq, by))) & !excl;
         if orth_c != 0 && orth_hits(sq, occ, orth_c) { return true; }
         let bh = (self.sld(by) & !excl) & at!(TAB.diagbb, sq);
         bh != 0 && diag_hits(sq, occ, bh)
@@ -765,12 +771,35 @@ impl Pos {
     pub unsafe fn step_att(&self, sq: i32, by: i32) -> bool {
         self.step_attackers_bb::<true>(sq, by) != 0
     }
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    pub unsafe fn attacker_counts(&self, sq: i32, us: i32, occ: Bb) -> (u32, u32) {
+        use core::arch::x86_64::*;
+        let m = TAB.step5.get_unchecked(sq as usize);
+        let two = |p: &[Bb; 2]| _mm256_loadu_si256(p as *const [Bb; 2] as *const __m256i);
+        let ac = |i: usize| two(self.abb.get_unchecked(i));
+        let all = |p: &Bb| _mm256_broadcastsi128_si256(_mm_load_si128(p as *const Bb as *const __m128i));
+        let (and, or) = (|p, q| _mm256_and_si256(p, q), |p, q| _mm256_or_si256(p, q));
+        let (s, d, h, k) = (ac(AC_SILVER), ac(AC_DRAGON), ac(AC_HORSE), ac(AC_KING));
+        let gk = or(ac(AC_GOLD), k);
+        let (ghk, sd) = (or(gk, h), or(s, d));
+        let mut n = or(or(and(or(or(ac(AC_PAWN), s), ghk), two(&m.fwd1)), and(or(gk, sd), two(&m.fdiag))),
+            or(or(and(ghk, two(&m.sb_orth)), and(or(sd, k), two(&m.bdiag))), and(ac(AC_KNIGHT), two(&m.kjump))));
+        let line = or(and(or(ac(AC_ROOK), d), all(TAB.orthbb.get_unchecked(sq as usize))), and(ac(AC_LANCE), two(TAB.lance_in_bb.get_unchecked(sq as usize))));
+        let diag = and(or(ac(AC_BISHOP), h), all(TAB.diagbb.get_unchecked(sq as usize)));
+        let o = rank_att(sq, occ) | hq::file_diag(TAB.file_rays.get_unchecked(sq as usize), TAB.diag_rays.get_unchecked(sq as usize), occ);
+        n = or(n, and(or(line, diag), _mm256_broadcastsi128_si256(std::mem::transmute(o))));
+        let (n0, n1) = (_mm256_castsi256_si128(n), _mm256_extracti128_si256::<1>(n));
+        let cnt = |v: __m128i| (_mm_cvtsi128_si64(v) as u64).count_ones() + (_mm_extract_epi64::<1>(v) as u64).count_ones();
+        if us == 0 { (cnt(n0), cnt(n1)) } else { (cnt(n1), cnt(n0)) }
+    }
+    #[cfg(not(target_feature = "avx2"))]
     #[inline(always)]
     pub unsafe fn attacker_counts(&self, sq: i32, us: i32, occ: Bb) -> (u32, u32) {
         let orth_m = at!(TAB.orthbb, sq);
         let diag_m = at!(TAB.diagbb, sq);
-        let line0 = (self.rd(0) & orth_m) | (self.lances(0) & at!(TAB.lance_in_bb, 0, sq));
-        let line1 = (self.rd(1) & orth_m) | (self.lances(1) & at!(TAB.lance_in_bb, 1, sq));
+        let line0 = (self.rd(0) & orth_m) | (self.lances(0) & at!(TAB.lance_in_bb, sq, 0));
+        let line1 = (self.rd(1) & orth_m) | (self.lances(1) & at!(TAB.lance_in_bb, sq, 1));
         let diag0 = self.sld(0) & diag_m;
         let diag1 = self.sld(1) & diag_m;
         let all_line = line0 | line1;
@@ -901,7 +930,7 @@ impl Pos {
             atm!(self.hand, c, dt) -= 1;
             atm!(self.b, to) = pc as u8;
             atm!(self.occc, c) |= tb;
-            *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(*AC_PC.get_unchecked(pc as usize) as usize) |= tb;
+            *self.abb.get_unchecked_mut(*AC_PC.get_unchecked(pc as usize) as usize).get_unchecked_mut(c as usize) |= tb;
             self.bkey ^= at!(TAB.z_piece, pc, to);
         } else {
             let from = m_from(m);
@@ -918,7 +947,7 @@ impl Pos {
                 let ci = cap as usize;
                 let o = (c ^ 1) as usize;
                 *self.occc.get_unchecked_mut(o) ^= tb;
-                *self.abb.get_unchecked_mut(o).get_unchecked_mut(*AC_PC.get_unchecked(ci) as usize) ^= tb;
+                *self.abb.get_unchecked_mut(*AC_PC.get_unchecked(ci) as usize).get_unchecked_mut(o) ^= tb;
                 self.bkey ^= at!(TAB.z_piece, ci, to);
                 atm!(self.hand, c, *DEMO_PC.get_unchecked(ci) as usize) += 1;
             }
@@ -926,11 +955,11 @@ impl Pos {
             let npc = if m_promo(m) != 0 {
                 let np = *PROMO_PC.get_unchecked(moved) as usize;
                 let ac_n = *AC_PC.get_unchecked(np) as usize;
-                *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(ac_m) ^= fb;
-                *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(ac_n) |= tb;
+                *self.abb.get_unchecked_mut(ac_m).get_unchecked_mut(c as usize) ^= fb;
+                *self.abb.get_unchecked_mut(ac_n).get_unchecked_mut(c as usize) |= tb;
                 np
             } else {
-                *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(ac_m) ^= ft;
+                *self.abb.get_unchecked_mut(ac_m).get_unchecked_mut(c as usize) ^= ft;
                 if ac_m == AC_KING { atm!(self.ksq, c) = to as i8; }
                 moved
             };
@@ -955,7 +984,7 @@ impl Pos {
             atm!(self.b, to) = 0;
             atm!(self.hand, c, dt) += 1;
             atm!(self.occc, c) ^= tb;
-            *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(*AC_PC.get_unchecked(pc) as usize) ^= tb;
+            *self.abb.get_unchecked_mut(*AC_PC.get_unchecked(pc) as usize).get_unchecked_mut(c as usize) ^= tb;
         } else {
             let from = m_from(m);
             let fb = sqbb(from);
@@ -965,10 +994,10 @@ impl Pos {
             if m_promo(m) != 0 {
                 let npc = at!(self.b, to) as usize;
                 let ac_n = *AC_PC.get_unchecked(npc) as usize;
-                *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(ac_n) ^= tb;
-                *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(ac_m) |= fb;
+                *self.abb.get_unchecked_mut(ac_n).get_unchecked_mut(c as usize) ^= tb;
+                *self.abb.get_unchecked_mut(ac_m).get_unchecked_mut(c as usize) |= fb;
             } else {
-                *self.abb.get_unchecked_mut(c as usize).get_unchecked_mut(ac_m) ^= ft;
+                *self.abb.get_unchecked_mut(ac_m).get_unchecked_mut(c as usize) ^= ft;
                 if ac_m == AC_KING { atm!(self.ksq, c) = from as i8; }
             }
             atm!(self.b, from) = moved as u8;
@@ -978,7 +1007,7 @@ impl Pos {
                 let ci = u.captured as usize;
                 let o = (c ^ 1) as usize;
                 *self.occc.get_unchecked_mut(o) |= tb;
-                *self.abb.get_unchecked_mut(o).get_unchecked_mut(*AC_PC.get_unchecked(ci) as usize) |= tb;
+                *self.abb.get_unchecked_mut(*AC_PC.get_unchecked(ci) as usize).get_unchecked_mut(o) |= tb;
                 atm!(self.hand, c, *DEMO_PC.get_unchecked(ci) as usize) -= 1;
             }
         }

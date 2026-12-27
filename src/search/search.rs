@@ -349,6 +349,7 @@ pub struct RootMove {
     pub keep: i32,
 }
 
+#[repr(align(128))]
 pub struct Worker<'a> {
     pub pos: Position,
     gap: Position,

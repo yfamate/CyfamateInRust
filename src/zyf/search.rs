@@ -372,12 +372,27 @@ impl Ctx {
         }
 
         loop {
-            let (mut x, mut best, mut best2, mut best_cy, mut sum, mut big, mut max_y, mut capped, mut open_cnt, mut plies, mut has_wait);
-            loop {
-                (x, best, best2, best_cy, sum, big, max_y, capped, open_cnt, plies, has_wait) =
-                    (INF, usize::MAX, INF, 0, 0i64, 0i32, 0i32, 0i64, 0i64, if OR { SH_MAX + 1 } else { -1 }, false);
+            let (mut best, mut best2, mut sum, mut big, mut max_y, mut capped, mut open_cnt, mut plies, mut has_wait);
+            let (x, mut best_cy) = loop {
+                (best, best2, sum, big, max_y, capped, open_cnt, plies, has_wait) =
+                    (usize::MAX, INF, 0i64, 0i32, 0i32, 0i64, 0i64, if OR { SH_MAX + 1 } else { -1 }, false);
                 let mut again = false;
                 let base_ptr = self.child_pool.as_ptr().add(start);
+                let mut top = ((INF as u64) << 32) | INF as u64;
+                if OR {
+                    for i in 0..nm {
+                        let c = &*base_ptr.add(i);
+                        let (cpn, cdn) = (c.pn, c.dn);
+                        debug_assert!(cpn != 0 && (cdn != 0 || cpn == INF) && c.next == CHILD_NONE && c.pl_fl & CF_WAIT == 0);
+                        max_y = max_y.max(cdn);
+                        capped += (cdn as i64).min(cap);
+                        let k = ((cpn as u64) << 32) | (INF - cdn) as u64;
+                        best2 = best2.min(cpn.max((top >> 32) as i32));
+                        best = std::hint::select_unpredictable(k < top, i, best);
+                        top = top.min(k);
+                    }
+                    break ((top >> 32) as i32, INF - top as u32 as i32);
+                }
                 for i in 0..nm {
                     let c = &*base_ptr.add(i);
                     let pf = c.pl_fl;
@@ -464,14 +479,13 @@ impl Ctx {
                     } else {
                         sum += cy as i64;
                     }
-                    if cx < x || (cx == x && cy > best_cy) {
-                        best2 = x; x = cx; best = i; best_cy = cy;
-                    } else if cx < best2 {
-                        best2 = cx;
-                    }
+                    let k = ((cx as u64) << 32) | (INF - cy) as u64;
+                    best2 = best2.min(cx.max((top >> 32) as i32));
+                    best = std::hint::select_unpredictable(k < top, i, best);
+                    top = top.min(k);
                 }
-                if !again { break; }
-            }
+                if !again { break ((top >> 32) as i32, INF - top as u32 as i32); }
+            };
 
             let mut pat_boost = 0i32;
             if OR && pat_idx != usize::MAX && best != usize::MAX && pat_idx != best {
@@ -485,7 +499,7 @@ impl Ctx {
             }
 
             let s = if OR || DEEP {
-                if open_cnt == 0 { 0 }
+                if !OR && open_cnt == 0 { 0 }
                 else if max_y >= INF { INF as i64 }
                 else { max_y as i64 + (capped - (max_y as i64).min(cap)) }
             } else {

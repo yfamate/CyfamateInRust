@@ -57,7 +57,7 @@ impl Pos {
         let occ = self.occ();
         let own_occ = at!(self.occc, own);
         let rd = self.rd(by);
-        let ln = self.lances(by) & at!(TAB.lance_in_bb, by, k);
+        let ln = self.lances(by) & at!(TAB.lance_in_bb, k, by);
         let mut snipers = (rd & at!(TAB.orthbb, k)) | ln;
         if snipers != 0 {
             let direct = orth_att_masked(k, occ, snipers);
@@ -120,7 +120,7 @@ impl Pos {
         let by = side ^ 1;
         let mut chk = self.step_attackers_bb::<false>(k, by);
         let occ = self.occ();
-        let orth_c = (self.rd(by) & at!(TAB.orthbb, k)) | (self.lances(by) & at!(TAB.lance_in_bb, by, k));
+        let orth_c = (self.rd(by) & at!(TAB.orthbb, k)) | (self.lances(by) & at!(TAB.lance_in_bb, k, by));
         if orth_c != 0 { chk |= orth_att_masked(k, occ, orth_c); }
         let bh = self.sld(by) & at!(TAB.diagbb, k);
         if bh != 0 { chk |= diag_att(k, occ) & bh; }
@@ -149,7 +149,7 @@ impl Pos {
         if tp != 0 && (pcolor(tp) == side || ptype(tp) == KING) { return false; }
         let mut cand = self.step_attackers_bb::<false>(t, side);
         if (cand & !pin_bb) != 0 { return true; }
-        let orth_c = (self.rd(side) & at!(TAB.orthbb, t)) | (self.lances(side) & at!(TAB.lance_in_bb, side, t));
+        let orth_c = (self.rd(side) & at!(TAB.orthbb, t)) | (self.lances(side) & at!(TAB.lance_in_bb, t, side));
         if orth_c != 0 { cand |= orth_att_masked(t, occ, orth_c); }
         let bh = self.sld(side) & at!(TAB.diagbb, t);
         if bh != 0 { cand |= diag_att(t, occ) & bh; }
@@ -168,7 +168,7 @@ impl Pos {
             if free(s) { emit(s, t, ptype(at!(self.b, s) as i32), side, out); }
         }
         let mut sc: Bb = 0;
-        let orth_c = (self.rd(side) & at!(TAB.orthbb, t)) | (self.lances(side) & at!(TAB.lance_in_bb, side, t));
+        let orth_c = (self.rd(side) & at!(TAB.orthbb, t)) | (self.lances(side) & at!(TAB.lance_in_bb, t, side));
         if orth_c != 0 { sc |= orth_att_masked(t, occ, orth_c); }
         let bh = self.sld(side) & at!(TAB.diagbb, t);
         if bh != 0 { sc |= diag_att(t, occ) & bh; }
@@ -278,7 +278,7 @@ impl Pos {
 
         let orth_dk = orth_att(dk, occ);
         let diag_dk = diag_att(dk, occ);
-        let lance_dk = orth_dk & at!(TAB.lance_in_bb, att, dk);
+        let lance_dk = orth_dk & at!(TAB.lance_in_bb, dk, att);
         let king_dk = at!(TAB.mvstbb, def, KING, dk);
         let gold_dk = at!(TAB.mvstbb, def, GOLD, dk);
         let chk_sq: [Bb; 15] = [
