@@ -185,6 +185,15 @@ static GP_MUL: [[i32; 11]; 8] = {
     t
 };
 const CMHC: [i32; 7] = [94, 103, 110, 106, 119, 126, 126];
+const CMHC_M: [i32; 7] = [
+    110 + (CMHC[0] - 110) / 16,
+    110 + (CMHC[1] - 110) / 16,
+    110 + (CMHC[2] - 110) / 16,
+    110 + (CMHC[3] - 110) / 16,
+    110 + (CMHC[4] - 110) / 16,
+    110 + (CMHC[5] - 110) / 16,
+    110 + (CMHC[6] - 110) / 16,
+];
 const CONT_W: [(usize, i32); 6] = [(1, 1134), (2, 929), (3, 323), (4, 574), (5, 219), (6, 376)];
 
 #[derive(Clone, Copy)]
@@ -644,7 +653,12 @@ impl<'a> Worker<'a> {
         let (cnt, ccx) = if is_ok(m1) {
             let to = mv_to(m1);
             let i = pt_idx(self.pos.piece_on(to), to);
-            let cc = |k: usize| self.h.cont_corr.get((*ss.sub(k)).cc + i) as i64;
+            let col = self.h.cont_corr.ptr().add(i);
+            let cc = |k: usize| {
+                let row = (*ss.sub(k)).cc;
+                debug_assert!(row + i < PT_SIZE * PT_SIZE);
+                std::sync::atomic::AtomicI16::from_ptr(col.add(row)).load(std::sync::atomic::Ordering::Relaxed) as i64
+            };
             let c4 = cc(4);
             (cc(2) + c4 + c4 * 512 / 1024, (413 * cc(3) + 498 * cc(5) + 470 * cc(6) + 359 * cc(7)) / 1024)
         } else {
@@ -746,9 +760,10 @@ impl<'a> Worker<'a> {
             let sp = ss.sub(i);
             if is_ok((*sp).cur) {
                 let offset = (*sp).cont + i0;
-                pos_cnt += (self.h.cont.get(offset) > 0) as usize;
-                let b = (bonus * w / 1024) * (110 + (CMHC[pos_cnt] - 110) / 16) / 110 + 88 * (i < 2) as i32;
-                self.h.cont.update(offset, b, CONT_D);
+                let prev = self.h.cont.get(offset);
+                pos_cnt += (prev > 0) as usize;
+                let b = (bonus * w / 1024) * *CMHC_M.get_unchecked(pos_cnt) / 110 + 88 * (i < 2) as i32;
+                self.h.cont.update_val(offset, prev, b, CONT_D);
             }
         }
     }
@@ -777,11 +792,64 @@ impl<'a> Worker<'a> {
         }
         let malus = (842 * depth - 203).min(1894);
         if !self.pos.capture_stage(best) {
-            self.uqh(ss, best, bonus * 949 / 1024);
+            let us = self.pos.side;
+            unsafe { std::hint::assert_unchecked(us < 2 && self.pos.king[0] <= SQ_NB && self.pos.king[1] <= SQ_NB); }
+            let tih_bb = self.tih_map(ss);
+            let ply = (*ss).ply;
+            let ph_row = self.h.p_tab(ph_key(self.pos.state().pawn_key, self.pos.king[us ^ 1]));
+            let ic = (*ss).in_check;
+            let mut ct = [(0usize, 0i32, 0i32); 6];
+            let mut cn = 0usize;
+            for &(i, w) in CONT_W.iter() {
+                if ic && i > 2 {
+                    break;
+                }
+                let sp = ss.sub(i);
+                if is_ok((*sp).cur) {
+                    ct[cn] = ((*sp).cont, w, 88 * (i < 2) as i32);
+                    cn += 1;
+                }
+            }
+            let apply_q = |s: &mut Self, m: Move, b: i32, next: Option<Move>| {
+                #[cfg(target_arch = "x86_64")]
+                if let Some(nm) = next {
+                    let npc = (nm >> 16) as Piece;
+                    let nto = mv_to(nm);
+                    let ni = pt_idx(npc, nto);
+                    let mh = s.h.main.ptr().add(Hist::main_idx(us, nm, 0)) as *const i8;
+                    let ph = s.h.pawn.ptr().add(ph_row + ni) as *const i8;
+                    let cp = s.h.cont.ptr();
+                    core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(mh);
+                    core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(ph);
+                    for &(cbase, _, _) in ct.get_unchecked(..cn) {
+                        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(cp.add(cbase + ni) as *const i8);
+                    }
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = next;
+                let t = tih(tih_bb, m);
+                s.updm(1, Hist::main_idx(us, m, t), b * 981 / 1024);
+                if ply < 5 {
+                    s.h.low_ply.update(ply as usize * 65536 + (m & 0xffff) as usize, b * 467 / 1024, LOWPLY_D);
+                }
+                let pc = (m >> 16) as Piece;
+                let to = mv_to(m);
+                let i0 = pt_idx(pc, to);
+                let cb0 = b * 784 / 1024;
+                let mut pos_cnt = 0usize;
+                for &(cbase, w, add88) in ct.get_unchecked(..cn) {
+                    let offset = cbase + i0;
+                    pos_cnt += (s.h.cont.get(offset) > 0) as usize;
+                    let cb = (cb0 * w / 1024) * (110 + (CMHC[pos_cnt] - 110) / 16) / 110 + add88;
+                    s.h.cont.update(offset, cb, CONT_D);
+                }
+                s.h.pawn.update(ph_row + i0, b * (if b > 0 { 784 } else { 771 }) / 1024, PAWN_D);
+            };
+            apply_q(self, best, bonus * 949 / 1024, quiets.first().copied());
             let mut am = malus * 1092 / 1024;
-            for &q in quiets {
+            for (idx, &q) in quiets.iter().enumerate() {
                 am = am * self.tune.malus_decay / 1024;
-                self.uqh(ss, q, -am);
+                apply_q(self, q, -am, quiets.get(idx + 1).copied());
             }
         } else {
             let to = mv_to(best);

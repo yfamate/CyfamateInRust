@@ -285,10 +285,11 @@ unsafe fn sq_bytes(b: &mut Sqb, thr: &[Bb; 5], tih: Bb) {
 }
 
 #[cfg(all(not(simd_native), simd_x2))]
+#[inline(never)]
 unsafe fn pv_row_avx2(out: *mut i32, mr: *const i16, c: [*const i16; 4], sqb: *const u8, mn: u32, q: i32) {
     use core::arch::x86_64::*;
-    let vt = _mm256_set1_epi32(TIH_PICK);
-    let v1023 = _mm256_set1_epi32(1023);
+    let w0 = _mm256_castsi256_ps(_mm256_set1_epi32(TIH_PICK));
+    let w1 = _mm256_castsi256_ps(_mm256_set1_epi32(TIH_PICK << 16));
     let v7 = _mm256_set1_epi32(7);
     let vmn = _mm256_set1_epi32(mn as i32);
     let vq = _mm256_set1_epi32(q);
@@ -301,27 +302,25 @@ unsafe fn pv_row_avx2(out: *mut i32, mr: *const i16, c: [*const i16; 4], sqb: *c
             _mm256_castsi256_ps(m1),
         )));
         let bb = _mm256_cvtepu8_epi32(_mm_loadl_epi64(sqb.add(s) as *const __m128i));
-        let v_mr0 = _mm256_srai_epi32::<16>(_mm256_slli_epi32::<16>(pairs));
-        let v_mr1 = _mm256_srai_epi32::<16>(pairs);
-        let h = _mm256_castps_si256(_mm256_blendv_ps(
-            _mm256_castsi256_ps(v_mr0),
-            _mm256_castsi256_ps(v_mr1),
+        let w = _mm256_castps_si256(_mm256_blendv_ps(
+            w0,
+            w1,
             _mm256_castsi256_ps(_mm256_slli_epi32::<28>(bb)),
         ));
-        let mut v = _mm256_mullo_epi32(h, vt);
-        v = _mm256_srai_epi32::<10>(_mm256_add_epi32(v, _mm256_and_si256(_mm256_srai_epi32::<31>(v), v1023)));
+        let mut v = _mm256_madd_epi16(pairs, w);
+        v = _mm256_srai_epi32::<10>(_mm256_add_epi32(v, _mm256_srli_epi32::<22>(_mm256_srai_epi32::<31>(v))));
+        let lt = _mm256_cmpgt_epi32(vmn, _mm256_and_si256(bb, v7));
+        v = _mm256_sub_epi32(v, _mm256_andnot_si256(lt, vq));
         for p in c {
             v = _mm256_add_epi32(v, _mm256_cvtepi16_epi32(_mm_loadu_si128(p.add(s) as *const __m128i)));
         }
-        let lt = _mm256_cmpgt_epi32(vmn, _mm256_and_si256(bb, v7));
-        v = _mm256_sub_epi32(v, _mm256_andnot_si256(lt, vq));
         _mm256_storeu_si256(out.add(s) as *mut __m256i, v);
         s += 8;
     }
     let bt = *sqb.add(80) as u32;
     let mut v = (*mr.add(80 * 4 + (bt >> 3) as usize) as i32) * TIH_PICK / 1024;
-    v += *c[0].add(80) as i32 + *c[1].add(80) as i32 + *c[2].add(80) as i32 + *c[3].add(80) as i32;
     v -= ((bt & 7) >= mn) as i32 * q;
+    v += *c[0].add(80) as i32 + *c[1].add(80) as i32 + *c[2].add(80) as i32 + *c[3].add(80) as i32;
     *out.add(80) = v;
 }
 
@@ -543,8 +542,48 @@ static THR_T: [i32; 256] = {
     a
 };
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
+unsafe fn bs_mh_chk(
+    mut out_cur: *mut ExtMove,
+    n0: usize,
+    all: &[Move],
+    mh: *const i16,
+    sb: *const u8,
+    chk: *const Bb,
+    mut cp: *mut u16,
+) -> (usize, *mut u16) {
+    let tt = THR_T.as_ptr();
+    let mut n = n0;
+    for &mv in all {
+        if rb_promo(mv) {
+            continue;
+        }
+        let to = mv_to(mv);
+        let bf = *sb.add(((mv >> 7) & 0xff) as usize) as usize;
+        let bt = *sb.add(to) as usize;
+        let v = *mh.add((mv & 0xffff) as usize * 4 + (((bf >> 2) & 2) | (bt >> 3))) as i32 * TIH_PICK / 1024;
+        let p16 = (Position::moved_piece(mv) & 15) as usize * 16;
+        *out_cur = ExtMove { mv, value: v + *tt.add(p16 + bf) - *tt.add(p16 + bt) };
+        out_cur = out_cur.add(1);
+        *cp = n as u16;
+        cp = cp.add((*((chk as *const u8).add(p16) as *const Bb)).test(to) as usize);
+        n += 1;
+    }
+    (n, cp)
+}
+
+#[inline(never)]
+unsafe fn bs_cont4(mut cur: *mut ExtMove, end: *mut ExtMove, c0: *const i16, c1: *const i16, c2: *const i16, c3: *const i16) {
+    while cur < end {
+        let mv = (*cur).mv;
+        let k = pt_idx(Position::moved_piece(mv), mv_to(mv));
+        (*cur).value += *c0.add(k) as i32 + *c1.add(k) as i32 + *c2.add(k) as i32 + *c3.add(k) as i32;
+        cur = cur.add(1);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
 unsafe fn bs_board(
     out: *mut ExtMove,
     n0: usize,
@@ -556,28 +595,10 @@ unsafe fn bs_board(
     ci: *mut u16,
     nck: &mut usize,
 ) -> usize {
-    let [c0, c1, c2, c3] = c;
-    let (sb, tt) = (sqb.0.as_ptr(), THR_T.as_ptr());
-    let mut n = n0;
-    let mut cp = ci.add(*nck);
-    for &mv in all {
-        if rb_promo(mv) {
-            continue;
-        }
-        let to = mv_to(mv);
-        let bf = *sb.add(((mv >> 7) & 0xff) as usize) as usize;
-        let bt = *sb.add(to) as usize;
-        let v = *mh.add((mv & 0xffff) as usize * 4 + (((bf >> 2) & 2) | (bt >> 3))) as i32 * TIH_PICK / 1024;
-        let pc = Position::moved_piece(mv);
-        let k = pt_idx(pc, to);
-        let v = v + *c0.add(k) as i32 + *c1.add(k) as i32 + *c2.add(k) as i32 + *c3.add(k) as i32;
-        let p16 = (pc & 15) as usize * 16;
-        *out.add(n) = ExtMove { mv, value: v + *tt.add(p16 + bf) - *tt.add(p16 + bt) };
-        *cp = n as u16;
-        cp = cp.add((*((chk.as_ptr() as *const u8).add(p16) as *const Bb)).test(to) as usize);
-        n += 1;
-    }
+    let start = out.add(n0);
+    let (n, cp) = bs_mh_chk(start, n0, all, mh, sqb.0.as_ptr(), chk.as_ptr(), ci.add(*nck));
     *nck = cp.offset_from(ci) as usize;
+    bs_cont4(start, out.add(n), c[0], c[1], c[2], c[3]);
     n
 }
 

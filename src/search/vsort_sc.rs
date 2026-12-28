@@ -67,37 +67,27 @@ pub fn first_max(a: &[ExtMove]) -> usize {
     unsafe {
         use core::arch::x86_64::*;
         let p = a.as_ptr();
-        let mut best_idx = 0usize;
-        let mut best_val = (*p).value;
-        if n >= 5 {
-            let mut vmax = _mm256_set1_epi32(best_val);
-            let mut i = 1usize;
-            while i + 4 <= n {
-                let v = _mm256_loadu_si256(p.add(i) as *const __m256i);
-                let mut m = (_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, vmax))) as u32) & 0xAA;
-                if m != 0 {
-                    while m != 0 {
-                        let k = i + (m.trailing_zeros() as usize >> 1);
-                        let val = (*p.add(k)).value;
-                        if val > best_val {
-                            best_val = val;
-                            best_idx = k;
-                        }
-                        m &= m - 1;
-                    }
-                    vmax = _mm256_set1_epi32(best_val);
-                }
+        if n >= 4 {
+            let load = |i| _mm256_loadu_si256(p.add(i) as *const __m256i);
+            let last = n - 4;
+            let mut vmax = load(last);
+            let mut i = 0;
+            while i < last {
+                vmax = _mm256_max_epi32(vmax, load(i));
                 i += 4;
             }
-            while i < n {
-                let val = (*p.add(i)).value;
-                if val > best_val {
-                    best_val = val;
-                    best_idx = i;
+            let half = _mm_max_epi32(_mm256_castsi256_si128(vmax), _mm256_extracti128_si256::<1>(vmax));
+            let pair = _mm_max_epi32(half, _mm_shuffle_epi32::<0x4e>(half));
+            let best = _mm256_broadcastd_epi32(_mm_shuffle_epi32::<0x55>(pair));
+            let mut i = 0;
+            loop {
+                let eq = _mm256_cmpeq_epi32(load(i), best);
+                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(eq)) as u32 & 0xaa;
+                if mask != 0 {
+                    return i + (mask.trailing_zeros() as usize >> 1);
                 }
-                i += 1;
+                i = (i + 4).min(last);
             }
-            return best_idx;
         }
     }
     let mut b = 0;

@@ -2301,21 +2301,27 @@ fn avx_vnni() -> bool {
     std::arch::is_x86_feature_detected!("avxvnni") && (cfg!(feature = "tournament") || std::env::var_os("CYF_NOVNNI").is_none())
 }
 
-#[cfg(simd_native)]
+#[cfg(any(simd_native, simd_x2))]
 #[inline(always)]
 unsafe fn act256(a: *const i16, j: usize) -> __m512i {
     use core::arch::x86_64::*;
-    let (z, one, one8) = (_mm256_setzero_si256(), _mm256_set1_epi16(127), _mm256_set1_epi8(127));
+    let (z, one) = (_mm256_setzero_si256(), _mm256_set1_epi16(127));
     let f = |o: usize| {
         let l = |i: usize| _mm256_loadu_si256(a.add(64 * j + 16 * o + i) as *const __m256i);
-        let s = _mm256_min_epu8(_mm256_packus_epi16(l(0), l(32)), one8);
+        #[cfg(simd_native)]
+        let s = _mm256_min_epu8(_mm256_packus_epi16(l(0), l(32)), _mm256_set1_epi8(127));
+        #[cfg(not(simd_native))]
+        let s = _mm256_max_epi8(_mm256_packs_epi16(l(0), l(32)), z);
         let (h0, h1) = (_mm256_min_epi16(l(PAIRS), one), _mm256_min_epi16(l(PAIRS + 32), one));
         _mm256_packus_epi16(
             _mm256_mulhi_epi16(_mm256_unpacklo_epi8(z, s), _mm256_add_epi16(h0, h0)),
             _mm256_mulhi_epi16(_mm256_unpackhi_epi8(z, s), _mm256_add_epi16(h1, h1)),
         )
     };
-    _mm512_inserti64x4::<1>(_mm512_castsi256_si512(f(0)), f(1))
+    #[cfg(simd_native)]
+    { _mm512_inserti64x4::<1>(_mm512_castsi256_si512(f(0)), f(1)) }
+    #[cfg(not(simd_native))]
+    { std::mem::transmute([f(0), f(1)]) }
 }
 
 #[cfg(simd_native)]
@@ -2477,6 +2483,7 @@ unsafe fn propagate_sparse8(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], stm
     #[cfg(not(all(not(simd_native), simd_x2)))]
     const IOTA: I16 = I16([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]);
     let zero = _mm512_setzero_si512();
+    #[cfg(not(all(not(simd_native), simd_x2)))]
     let one = _mm512_set1_epi16(127);
     let mut xb = std::mem::MaybeUninit::<Xb>::uninit();
     let xp = xb.as_mut_ptr() as *mut u8;
@@ -2524,6 +2531,7 @@ unsafe fn propagate_sparse8(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], stm
     let (cut8, cut4, o4, o1) = (net.fc0_cut8, net.fc0_cut4, 64 * net.fc0_cut8 + 8, 64 * net.fc0_cut4 + 16);
     #[cfg(all(not(simd_native), simd_x2))]
     let (mut n8, mut n4, mut n1) = (0usize, 0usize, 0usize);
+    #[cfg(not(all(not(simd_native), simd_x2)))]
     let mk = |a: *const i16, j: usize| {
         let s0a = _mm512_slli_epi16::<8>(_mm512_max_epi16(_mm512_min_epi16(ld(a.add(64 * j)), one), zero));
         let s0b = _mm512_slli_epi16::<8>(_mm512_max_epi16(_mm512_min_epi16(ld(a.add(64 * j + 32)), one), zero));
@@ -2539,8 +2547,8 @@ unsafe fn propagate_sparse8(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], stm
             macro_rules! pack_jj {
                 ($jj:expr, $dst:expr, $cnt:expr) => {{
                     let j = 2 * $jj;
-                    let x0 = mk(a, j);
-                    let x1 = mk(a, j + 1);
+                    let x0 = act256(a, j);
+                    let x1 = act256(a, j + 1);
                     let o = 64 * (p * (PAIRS / 64) + j);
                     _mm512_store_si512(xp.add(o) as *mut _, x0);
                     _mm512_store_si512(xp.add(o + 64) as *mut _, x1);
@@ -2548,7 +2556,7 @@ unsafe fn propagate_sparse8(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], stm
                     let y: [core::arch::x86_64::__m256i; 4] = std::mem::transmute([x0, x1]);
                     for h in 0..4 {
                         use core::arch::x86_64::*;
-                        let m = (!(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(y[h], z256))) as u32)) & 0xFF;
+                        let m = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(y[h], z256))) as u32;
                         let idx_v = _mm_cvtepu8_epi16(_mm_loadl_epi64(IDX8.0.as_ptr().add(m as usize) as *const __m128i));
                         _mm_storeu_si128($dst.add($cnt) as *mut __m128i, _mm_add_epi16(idx_v, bvec));
                         $cnt += m.count_ones() as usize;
@@ -2594,22 +2602,12 @@ unsafe fn propagate_sparse8(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], stm
     #[cfg(all(not(simd_native), simd_x2))]
     #[cold]
     #[inline(never)]
-    unsafe fn fc0_u8_cold(ip: *const u16, t32: *const i32, w: *const i8, o4: usize, o1: usize, n8: usize, n4: usize, n1: usize) -> __m512i {
-        let zero = _mm512_setzero_si512();
-        let mut a = [zero; 4];
-        for (ptr, len) in [(ip, n8), (ip.add(o4), n4), (ip.add(o1), n1)] {
-            let mut i = 0;
-            while i + 4 <= len {
-                for c in 0..4 {
-                    let k = *ptr.add(i + c) as usize;
-                    a[c] = _mm512_dpbusd_epi32(a[c], _mm512_set1_epi32(*t32.add(k)), _mm512_load_si512(w.add(64 * k) as *const _));
-                }
-                i += 4;
-            }
-            while i < len {
-                let k = *ptr.add(i) as usize;
-                a[i & 3] = _mm512_dpbusd_epi32(a[i & 3], _mm512_set1_epi32(*t32.add(k)), _mm512_load_si512(w.add(64 * k) as *const _));
-                i += 1;
+    unsafe fn fc0_u8_cold(t32: *const i32, w: *const i8) -> __m512i {
+        let mut a = [_mm512_setzero_si512(); 4];
+        for k in 0..HALF / 4 {
+            let x = *t32.add(k);
+            if x != 0 {
+                a[k & 3] = _mm512_dpbusd_epi32(a[k & 3], _mm512_set1_epi32(x), _mm512_load_si512(w.add(64 * k) as *const _));
             }
         }
         _mm512_add_epi32(_mm512_add_epi32(a[0], a[1]), _mm512_add_epi32(a[2], a[3]))
@@ -2620,7 +2618,7 @@ unsafe fn propagate_sparse8(net: &FastNet, s: usize, acc: &[[i16; HALF]; 2], stm
         let pad = [(HALF / 4) as u16; 8];
         *(ip.add(n8) as *mut [u16; 8]) = pad;
         if _mm512_test_epi8_mask(wide, _mm512_set1_epi8(-128)) != 0 {
-            fc0_u8_cold(ip, t32, w, o4, o1, n8, n4, n1)
+            fc0_u8_cold(t32, w)
         } else {
             use core::arch::x86_64::*;
             *(ip.add(o4 + n4) as *mut [u16; 8]) = pad;
@@ -3357,7 +3355,7 @@ mod ray_avx2 {
             self.b80 = _mm256_xor_si256(self.b80, _mm256_and_si256(_mm256_set1_epi8(*p.add(80) as i8), d));
         }
         #[inline(always)]
-        pub unsafe fn gather_half(&self, idx: __m256i, z: __m256i) -> __m256i {
+        pub unsafe fn gather_half(&self, idx: __m256i) -> __m256i {
             let s4 = _mm256_slli_epi16::<3>(idx);
             let s5 = _mm256_slli_epi16::<2>(idx);
             let s6 = _mm256_slli_epi16::<1>(idx);
@@ -3365,8 +3363,7 @@ mod ray_avx2 {
             let lo23 = _mm256_blendv_epi8(_mm256_shuffle_epi8(self.c[2], idx), _mm256_shuffle_epi8(self.c[3], idx), s4);
             let lo03 = _mm256_blendv_epi8(lo01, lo23, s5);
             let hi45 = _mm256_blendv_epi8(_mm256_shuffle_epi8(self.c[4], idx), self.b80, s4);
-            let hi = _mm256_blendv_epi8(hi45, z, s5);
-            _mm256_blendv_epi8(lo03, hi, s6)
+            _mm256_blendv_epi8(lo03, hi45, s6)
         }
     }
 
@@ -3384,8 +3381,8 @@ mod ray_avx2 {
             let z = _mm256_setzero_si256();
             let ix0 = _mm256_loadu_si256(ri as *const __m256i);
             let ix1 = _mm256_loadu_si256(ri.add(32) as *const __m256i);
-            let r0 = bc.gather_half(ix0, z);
-            let r1 = bc.gather_half(ix1, z);
+            let r0 = bc.gather_half(ix0);
+            let r1 = bc.gather_half(ix1);
             let mb = |a: __m256i, b: __m256i| -> u64 {
                 (_mm256_movemask_epi8(a) as u32 as u64) | ((_mm256_movemask_epi8(b) as u32 as u64) << 32)
             };
@@ -3610,6 +3607,12 @@ fn threat_diff_sq<const NZ: bool, const N: usize>(net: &FastNet, pos: &Position,
         let kn_near = unsafe { (pos.by_type.get_unchecked(KNIGHT as usize).andnot(cbb) & *rt.knbb.get_unchecked(c)).any() };
         #[cfg(not(all(simd_x2, not(simd_native))))]
         let ix = unsafe { _mm512_load_si512(ri.as_ptr() as *const _) };
+        #[cfg(all(simd_x2, not(simd_native)))]
+        let endpoint = if N <= 2 {
+            unsafe { rluts.scan(if j == 0 { &bc_cu } else { &bc_ol }, ri.as_ptr(), true) }
+        } else {
+            (0, 0, 0, 0, 0)
+        };
         for side in 0..2 {
             let (x, mb, nl, out) = unsafe {
                 if side == 0 {
@@ -3623,7 +3626,15 @@ fn threat_diff_sq<const NZ: bool, const N: usize>(net: &FastNet, pos: &Position,
             }
             let need_near = x != NO_PIECE;
             #[cfg(all(simd_x2, not(simd_native)))]
-            let (tg, clo, below, attk, sl) = unsafe { rluts.scan(if side == 0 { &bc_ol } else { &bc_cu }, ri.as_ptr(), need_near) };
+            let (tg, clo, below, attk, sl) = if N > 2 {
+                unsafe { rluts.scan(if side == 0 { &bc_ol } else { &bc_cu }, ri.as_ptr(), need_near) }
+            } else if N == 1 || side != j {
+                endpoint
+            } else {
+                let (tg, clo, _, attk, sl) = endpoint;
+                let ray = if cm == 0 { 0 } else { 0xff_u64 << (cm.trailing_zeros() & 56) };
+                (tg | cm, (clo & !ray) | cm, 0, attk & !ray, sl & !ray)
+            };
             #[cfg(not(all(simd_x2, not(simd_native))))]
             #[allow(unused_unsafe)]
             let (tg, clo, below, attk, sl) = {
@@ -4310,49 +4321,56 @@ impl<'a> Evaluator<'a> {
         e.ok && e.key == unsafe { pos.st.get_unchecked(s) }.key()
     }
 
+    #[inline]
     pub fn ensure(&mut self, pos: &Position) -> &AccEntry {
         let sp = pos.sp;
-        let kl = !KINGS && pos.king[0].max(pos.king[1]) >= SQ_NB;
         if self.valid(pos, sp) {
             self.stats[0] += 1;
-        } else {
-            unsafe {
-                let (mut n, mut mv) = (0, 0);
-                while !kl && n < sp && mv < 3 && (n == 0 || !self.valid(pos, sp - n)) {
-                    debug_assert!(sp - n < pos.st.len());
-                    mv += (pos.st.get_unchecked(sp - n).mv != MOVE_NULL) as usize;
-                    n += 1;
-                }
-                if kl || sp == 0 || mv > 2 || !self.valid(pos, sp - n) {
-                    self.stats[3] += 1;
-                    prof!(7, self.refresh(pos));
-                } else if mv == 0 {
-                    return &*self.acc.ptr().add(sp - n);
-                } else {
-                    self.stats[mv] += 1;
-                    debug_assert!(sp < pos.st.len());
-                    let st = pos.st.get_unchecked(sp - (pos.st.get_unchecked(sp).mv == MOVE_NULL) as usize);
-                    if mv == 1 && n <= 2 && st.mv != MOVE_NONE && type_of((st.mv >> 16) as Piece) != KING {
-                        if mv_is_drop(st.mv) {
-                            if self.net.thr_full { self.update1::<false, 1>(pos, n, st.mv, NO_PIECE) } else { self.update1::<true, 1>(pos, n, st.mv, NO_PIECE) }
-                        } else if self.net.thr_full {
-                            self.update1::<false, 2>(pos, n, st.mv, st.captured)
-                        } else {
-                            self.update1::<true, 2>(pos, n, st.mv, st.captured)
-                        }
-                    } else {
-                        self.update(pos, n, mv);
-                    }
-                }
-                let e = &mut *self.acc.ptr().add(sp);
-                e.ok = true;
-                debug_assert!(sp < pos.st.len());
-                e.key = pos.st.get_unchecked(sp).key();
-            }
+            return unsafe { &*self.acc.ptr().add(sp) };
         }
-        unsafe { &*self.acc.ptr().add(sp) }
+        unsafe { self.ensure_miss(pos) }
     }
 
+    #[inline(never)]
+    unsafe fn ensure_miss(&mut self, pos: &Position) -> &AccEntry {
+        let sp = pos.sp;
+        let kl = !KINGS && pos.king[0].max(pos.king[1]) >= SQ_NB;
+        let (mut n, mut mv) = (0, 0);
+        while !kl && n < sp && mv < 3 && (n == 0 || !self.valid(pos, sp - n)) {
+            debug_assert!(sp - n < pos.st.len());
+            mv += (pos.st.get_unchecked(sp - n).mv != MOVE_NULL) as usize;
+            n += 1;
+        }
+        if kl || sp == 0 || mv > 2 || !self.valid(pos, sp - n) {
+            self.stats[3] += 1;
+            prof!(7, self.refresh(pos));
+        } else if mv == 0 {
+            return &*self.acc.ptr().add(sp - n);
+        } else {
+            self.stats[mv] += 1;
+            debug_assert!(sp < pos.st.len());
+            let st = pos.st.get_unchecked(sp - (pos.st.get_unchecked(sp).mv == MOVE_NULL) as usize);
+            if mv == 1 && n <= 2 && st.mv != MOVE_NONE && type_of((st.mv >> 16) as Piece) != KING {
+                if mv_is_drop(st.mv) {
+                    if self.net.thr_full { self.update1::<false, 1>(pos, n, st.mv, NO_PIECE) } else { self.update1::<true, 1>(pos, n, st.mv, NO_PIECE) }
+                } else if self.net.thr_full {
+                    self.update1::<false, 2>(pos, n, st.mv, st.captured)
+                } else {
+                    self.update1::<true, 2>(pos, n, st.mv, st.captured)
+                }
+            } else {
+                self.update(pos, n, mv);
+            }
+        }
+        let e = &mut *self.acc.ptr().add(sp);
+        e.ok = true;
+        debug_assert!(sp < pos.st.len());
+        e.key = pos.st.get_unchecked(sp).key();
+        &*self.acc.ptr().add(sp)
+    }
+
+    #[cold]
+    #[inline(never)]
     unsafe fn refresh(&mut self, pos: &Position) {
         self.fep += 1;
         let net = self.net;
@@ -4630,7 +4648,7 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn update(&mut self, pos: &Position, n: usize, mv: usize) {
         let net = self.net;
         let sp = pos.sp;

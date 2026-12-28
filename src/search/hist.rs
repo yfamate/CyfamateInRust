@@ -85,6 +85,12 @@ impl Tab {
         upd(&mut v, bonus, d);
         cell.store(v, Relaxed);
     }
+    #[inline(always)]
+    pub fn update_val(&self, i: usize, prev: i32, bonus: i32, d: i32) {
+        let mut v = prev as i16;
+        upd(&mut v, bonus, d);
+        self.cell(i).store(v, Relaxed);
+    }
     pub(crate) fn fill(&mut self, v: i16) {
         if let Some(s) = Arc::get_mut(&mut self.storage) {
             unsafe { std::slice::from_raw_parts_mut(s.p, s.n) }.fill(v);

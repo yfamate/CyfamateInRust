@@ -1187,7 +1187,7 @@ unsafe fn see_gather_avx2(board: &[Piece; 81], ri: &[u8; 64], rr: &mut [u8; 64])
         let lo23 = _mm256_blendv_epi8(_mm256_shuffle_epi8(c2, idx), _mm256_shuffle_epi8(c3, idx), s4);
         let lo03 = _mm256_blendv_epi8(lo01, lo23, s5);
         let hi45 = _mm256_blendv_epi8(_mm256_shuffle_epi8(c4, idx), b80, s4);
-        let r = _mm256_blendv_epi8(lo03, _mm256_blendv_epi8(hi45, z, s5), s6);
+        let r = _mm256_blendv_epi8(lo03, hi45, s6);
         _mm256_storeu_si256(rr.as_mut_ptr().add(32 * h) as *mut __m256i, r);
         let rev = _mm256_loadu_si256(t.revv.as_ptr().add(32 * h) as *const __m256i);
         let bits = |x: __m256i| (!(_mm256_movemask_epi8(_mm256_cmpeq_epi8(x, z)) as u32)) as u64;
@@ -1215,7 +1215,7 @@ pub struct RaySee {
 }
 
 pub static RAYSEE: RaySee = {
-    let mut t = RaySee { idx: [[127; 64]; 81], nearv: [0; 64], slidev: [0; 64], revv: [0; 64], rank: [0; 32], pos: [[0xFF; 82]; 81], kn: [[81; 4]; 81], knbb: [Bb::ZERO; 81] };
+    let mut t = RaySee { idx: [[0xe0; 64]; 81], nearv: [0; 64], slidev: [0; 64], revv: [0; 64], rank: [0; 32], pos: [[0xFF; 82]; 81], kn: [[81; 4]; 81], knbb: [Bb::ZERO; 81] };
     let df: [i32; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
     let dr: [i32; 8] = [-1, -1, 0, 1, 1, 1, 0, -1];
     let mut c = 0;
