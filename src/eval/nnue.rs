@@ -10,26 +10,35 @@ compile_error!("select one NNUE width");
 compile_error!("select one NNUE width");
 #[cfg(all(feature = "w2048", feature = "w1792"))]
 compile_error!("select one NNUE width");
-pub const HALF: usize = if V5B { 1536 } else if cfg!(feature = "w3072") { 3072 } else if cfg!(feature = "w1024") { 1024 } else if cfg!(feature = "w2048") { 2048 } else if cfg!(feature = "w1792") { 1792 } else { 2304 };
+#[cfg(all(feature = "ngsv5b", any(feature = "w1024", feature = "w1792", feature = "w2048", feature = "w3072")))]
+compile_error!("select one NNUE width");
+pub const HALF: usize = if V5B { 1536 } else if V5A || cfg!(feature = "w1024") { 1024 } else if cfg!(feature = "w3072") { 3072 } else if cfg!(feature = "w2048") { 2048 } else if cfg!(feature = "w1792") { 1792 } else { 2304 };
 pub const PAIRS: usize = HALF / 2;
 pub const KA_ROWS: usize = 45 * E_KING;
 pub const TI_CLS: usize = if cfg!(feature = "ti13") { 13 } else { 9 };
 pub const THR_PAIR: usize = if cfg!(feature = "ti13") { 399_568 } else { 216_720 };
-pub const THR_ROWS: usize = THR_PAIR + if V5B { V5B_EK } else { 1296 };
+pub const THR_ROWS: usize = THR_PAIR + if V5 { V5B_EK } else { 1296 };
 pub const NGS: bool = cfg!(feature = "ngs");
+pub const V5A: bool = cfg!(feature = "ngsv5a");
 pub const V5B: bool = cfg!(feature = "ngsv5b");
+pub const V5: bool = V5A || V5B;
 pub const V5B_EK: usize = 168 + 84;
+#[cfg(all(feature = "ngsv5a", feature = "ngsv5b"))]
+compile_error!("select one v5 net (ngsv5a or ngsv5b)");
+#[cfg(all(feature = "ngsv5a", feature = "ngsdc"))]
+compile_error!("ngsv5a uses DenseConcat 16x64, not ngsdc (32)");
 #[cfg(all(feature = "dc16", any(feature = "dc32", feature = "ngsdc")))]
 compile_error!("select one DenseConcat width");
 #[cfg(all(feature = "ngs", any(feature = "dc16", feature = "dc32")))]
-compile_error!("use ngsa/ngsb/ngsv5b (ngsdc) for 1024/1536 DenseConcat");
-pub const DC: bool = cfg!(any(feature = "ngsdc", feature = "dc16", feature = "dc32"));
+compile_error!("use ngsa/ngsb/ngsv5a/ngsv5b for 1024/1536 DenseConcat");
+pub const DC: bool = cfg!(any(feature = "ngsdc", feature = "ngsv5a", feature = "dc16", feature = "dc32"));
 pub const L1: usize = if cfg!(any(feature = "ngsdc", feature = "dc32")) { 32 } else { 16 };
 pub const H1: usize = 15;
 pub const L1P: usize = if L1 == 32 { 64 } else { 32 };
-pub const L2: usize = if NGS && !V5B { 32 } else { 64 };
+pub const L2: usize = if NGS && !V5 { 32 } else { 64 };
 pub const L3IN: usize = if DC { 2 * L1 + 2 * L2 } else { L2 };
 pub const FV_SCALE: i32 = 26;
+pub const DEFAULT_FV: i32 = if V5 { 28 } else { FV_SCALE };
 pub const THREAT_CAP: usize = if NGS { 1000 } else { 128 };
 pub const OSK: bool = !NGS;
 
@@ -221,12 +230,12 @@ impl Net {
             return Err(format!("arch length {alen} too large"));
         }
         let mut arch = String::from_utf8_lossy(&rtake(&mut r, alen)?).to_string();
-        if arch.is_empty() && cfg!(feature = "w1024") {
+        if !NGS && arch.is_empty() && cfg!(feature = "w1024") {
             arch = ARCH_1024.into();
         }
         if !arch.contains(&format!("[{KA_ROWS}->{HALF}x2]")) || !arch.contains(&format!("Threat={THR_ROWS}")) || !arch.contains(&format!("SFNN_HALFKA2_{HALF}_15_64")) {
             let hint = if cfg!(cyf_universal) {
-                " (universal build hint: set CYF_ENGINE=sirius|2048|3072, rename exe Sirius_*|*2048*|*3072*, or place eval/nn.bin beside exe)"
+                " (universal build hint: set CYF_ENGINE=sirius|2048|3072|ngsv5a|ngsv5b, rename exe Sirius_*|*2048*|*3072*|*v5a*|*v5b*, or place eval/nn.bin beside exe)"
             } else {
                 " (one build reads one width: features sirius = 1024, w2048, ferret = 2304, tied or ti13 = 3072)"
             };
@@ -237,6 +246,9 @@ impl Net {
         }
         let bounds = parse_gp_bounds(&arch)?;
         let threat_hm = !arch.contains("ThreatMirror=off");
+        if cfg!(feature = "tournament") && !cfg!(feature = "tied") && !threat_hm {
+            return Err("tournament build reads ThreatMirror=on nets only".into());
+        }
         let _ft_hash = ru32(&mut r)?;
         let ft_b = rleb_i16(&mut r, HALF)?;
         let ft_w = rleb_i16(&mut r, HALF * KA_ROWS)?;
@@ -290,7 +302,7 @@ impl Net {
         let alen = r.u32()? as usize;
         let arch = String::from_utf8_lossy(r.take(alen)?).to_string();
         let tok = |k: &str| arch.split(',').find_map(|t| t.strip_prefix(k)).map(str::to_string);
-        let want = format!("Features=HalfKaHmMerged(Friend)[{}->{HALF}x2]", if V5B { 319_224 } else { 73_305 });
+        let want = format!("Features=HalfKaHmMerged(Friend)[{}->{HALF}x2]", if V5 { 319_224 } else { 73_305 });
         if !arch.starts_with(&want) {
             return Err(format!("ngs build reads {want} nets only: {arch}"));
         }
@@ -305,7 +317,10 @@ impl Net {
         }
         let form = (tok("ls_bucket="), tok("ek_state="), tok("gold="));
         let form = (form.0.as_deref(), form.1.as_deref(), form.2.as_deref());
-        if V5B && form != (Some("progress8_ek3"), Some("v2"), Some("split")) || !V5B && (form.1.is_some() || form.2.is_some()) {
+        if V5B && form != (Some("progress8_ek3"), Some("v2"), Some("split"))
+            || V5A && !matches!(form, (None, None, None) | (Some("progress8_ek3"), Some("v2"), Some("split")))
+            || !V5 && (form.1.is_some() || form.2.is_some())
+        {
             return Err(format!("this build does not read these buckets / entering-king rows / gold planes: {arch}"));
         }
         let dc = tok("Head=").as_deref() == Some("DenseConcat");
@@ -319,19 +334,22 @@ impl Net {
         if fv <= 0 {
             return Err(format!("fv_scale {fv}"));
         }
+        if cfg!(feature = "tournament") && V5 && fv != DEFAULT_FV {
+            return Err(format!("tournament v5 build expects fv_scale={DEFAULT_FV}, got {fv}"));
+        }
         let nb = if ver == 0x7af3_2f20 { 9 } else { r.u32()? as usize };
-        if !(1..=32).contains(&nb) || V5B && nb != 11 {
+        if !(1..=32).contains(&nb) || V5 && nb != 11 {
             return Err(format!("num_buckets {nb}"));
         }
         let _ft_hash = r.u32()?;
         let ft_b = r.leb_i16(HALF)?;
-        let mut ft_w = r.leb_i16(HALF * (KA_ROWS + if V5B { 39 } else { 0 }))?;
+        let mut ft_w = r.leb_i16(HALF * (KA_ROWS + if V5 { 39 } else { 0 }))?;
         let ek = ft_w.split_off(HALF * KA_ROWS);
         let mut thr_w = vec![0i8; THR_ROWS * HALF];
         for (d, &s) in thr_w[..THR_PAIR * HALF].iter_mut().zip(r.take(THR_PAIR * HALF)?) {
             *d = s as i8;
         }
-        if V5B {
+        if V5 {
             let (_, d) = thr_w.split_at_mut(THR_PAIR * HALF);
             for (i, d) in d.chunks_exact_mut(HALF).enumerate() {
                 let rows: [Option<usize>; 3] = if i < 168 {
@@ -372,7 +390,7 @@ impl Net {
         let pp = std::path::Path::new(path).with_file_name("progress.bin");
         let pb = std::fs::read(&pp).map_err(|e| format!("{}: {e} (the ngs net needs its progress.bin beside it)", pp.display()))?;
         let prog = progress_q16(&pb)?;
-        let progf: Vec<f32> = if V5B { pb.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap()) as f32).collect() } else { Vec::new() };
+        let progf: Vec<f32> = if V5 { pb.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap()) as f32).collect() } else { Vec::new() };
         if progf.iter().any(|v| v.abs() > 1.0) {
             return Err("progress.bin: coefficient past 1".into());
         }
@@ -500,7 +518,7 @@ impl Net {
 
 pub const PROG_ROW: usize = 1548;
 pub const PROG_W: usize = 81 * PROG_ROW;
-const PROG_ONE: f64 = if V5B { 268435456.0 } else { 65536.0 };
+const PROG_ONE: f64 = if V5 { 268435456.0 } else { 65536.0 };
 
 pub fn progress_q16(b: &[u8]) -> Result<Vec<i32>, String> {
     if b.len() != PROG_W * 8 {
@@ -509,7 +527,7 @@ pub fn progress_q16(b: &[u8]) -> Result<Vec<i32>, String> {
     b.chunks_exact(8)
         .map(|c| {
             let v = f64::from_le_bytes(c.try_into().unwrap());
-            if v.is_finite() { Ok(((if V5B { v as f32 as f64 } else { v }) * PROG_ONE).round() as i32) } else { Err("progress.bin: non-finite coefficient".to_string()) }
+            if v.is_finite() { Ok(((if V5 { v as f32 as f64 } else { v }) * PROG_ONE).round() as i32) } else { Err("progress.bin: non-finite coefficient".to_string()) }
         })
         .collect()
 }
@@ -632,7 +650,7 @@ fn parse_gp_bounds(arch: &str) -> Result<Vec<f64>, String> {
     arch[i..j].split(',').map(|s| s.trim().parse::<f64>().map_err(|e| e.to_string())).collect()
 }
 
-pub(crate) const F_KING: usize = if cfg!(feature = "w3072") || V5B { 2196 } else { 1548 };
+pub(crate) const F_KING: usize = if cfg!(feature = "w3072") || V5 { 2196 } else { 1548 };
 pub(crate) const E_KING: usize = F_KING + 81;
 pub(crate) const HAND_F: [usize; 8] = [0, 1, 39, 49, 59, 79, 85, 69];
 pub(crate) const HAND_E: [usize; 8] = [0, 20, 44, 54, 64, 82, 88, 74];
@@ -657,7 +675,7 @@ pub fn bona_board(pc: Piece, sq: usize, persp: Color) -> usize {
     let pt = type_of(pc) as usize;
     debug_assert!(pt < PLANE.len() && s < 81);
     unsafe { std::hint::assert_unchecked(s < 81); }
-    if (cfg!(feature = "w3072") || V5B) && (9..=12).contains(&pt) {
+    if (cfg!(feature = "w3072") || V5) && (9..=12).contains(&pt) {
         return 1548 + (pt - 9) * 162 + enemy * 81 + s;
     }
     let pl = unsafe { *PLANE.get_unchecked(pt) } as usize;
@@ -910,7 +928,7 @@ pub fn threat_rows(t: &ThreatTables, pos: &Position, hm: bool, out: &mut [Vec<u3
             }
         }
     }
-    if V5B {
+    if V5 {
         for (o, e) in out.iter_mut().zip(v5b_ek(pos)) {
             o.extend(e);
         }
@@ -1106,10 +1124,14 @@ impl Gp {
 
     #[inline(always)]
     pub fn score(&self, pos: &Position, st: usize, raw: i32) -> i32 {
-        let v = if !self.fvs {
-            if self.fv == FV_SCALE { raw / FV_SCALE } else { self.fv_fd.div_signed(raw) }
-        } else {
+        let v = if cfg!(feature = "tournament") && (!NGS || V5) {
+            raw / DEFAULT_FV
+        } else if cfg!(not(feature = "tournament")) && self.fvs {
             self.score_fvs(pos, st, raw)
+        } else if self.fv == DEFAULT_FV {
+            raw / DEFAULT_FV
+        } else {
+            self.fv_fd.div_signed(raw)
         };
         v.clamp(-VALUE_MAX_EVAL, VALUE_MAX_EVAL)
     }

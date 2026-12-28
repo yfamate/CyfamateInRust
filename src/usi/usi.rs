@@ -1081,6 +1081,8 @@ fn print_usi() {
             "Sirius"
         } else if cfg!(feature = "ngsv5b") {
             "Cyfamate ngs_v5beta"
+        } else if cfg!(feature = "ngsv5a") {
+            "Cyfamate ngs_v5alpha"
         } else if cfg!(feature = "ngsb") {
             "Cyfamate ngs_v5b"
         } else if cfg!(feature = "ngsa") {

@@ -2818,7 +2818,7 @@ unsafe fn tail(net: &FastNet, s: usize, h: __m512i) -> i32 {
         _mm512_storeu_si512(h0.as_mut_ptr() as *mut __m512i, h);
         return dc_tail(net.stacks.get_unchecked(s), &h0);
     }
-    if NGS {
+    if NGS && !DC {
         let mut h0 = [0i32; L1];
         _mm512_storeu_si512(h0.as_mut_ptr() as *mut __m512i, h);
         return ss_tail(net.stacks.get_unchecked(s), &h0);
@@ -3207,7 +3207,7 @@ fn threat_full_att(net: &FastNet, pos: &Position, out: &mut [L; 2]) {
 
 #[inline(always)]
 fn ek_rows(net: &FastNet, pos: &Position) -> [[u32; 2]; 2] {
-    if V5B {
+    if V5 {
         return v5b_ek(pos);
     }
     let k = pos.king;
@@ -4269,6 +4269,13 @@ unsafe fn psqt_compute_full_view(net: &FastNet, pos: &Position, c: Color, dst: &
     psqt_thr_rows::<true>(net, dst, thr.s());
 }
 
+#[inline(always)]
+fn use_hm(net: &FastNet) -> bool {
+    (cfg!(feature = "tournament") && !cfg!(feature = "tied")) || NGS || net.hm
+}
+
+const HAS_PLE: bool = !NGS && (HALF == crate::mlh_w::MLH_NF || cfg!(any(feature = "w2048", feature = "w1792")));
+
 impl<'a> Evaluator<'a> {
     pub fn new(net: &'a FastNet) -> Evaluator<'a> {
         let sc: Box<Scratch> = unsafe {
@@ -4360,7 +4367,7 @@ impl<'a> Evaluator<'a> {
                 psqt_compute_full_view(net, pos, c, &mut e.psqt[c], &mut sc.kr, &sc.full[c]);
             }
             if cfg!(feature = "thc") {
-                let m = net.hm && hm_flag(pos.king[c], if c == 0 { BLACK } else { WHITE });
+                let m = use_hm(net) && hm_flag(pos.king[c], if c == 0 { BLACK } else { WHITE });
                 let f = &mut sc.full[c];
                 e.ek[c] = [f.v[f.n - 2], f.v[f.n - 1]];
                 f.v[..f.n].sort_unstable();
@@ -4415,7 +4422,7 @@ impl<'a> Evaluator<'a> {
             }
         }
         let sc = &mut *self.sc;
-        let hm = net.hm;
+        let hm = use_hm(net);
         let kn = pos.king;
         let mo = [hm && hm_flag(king_old[0], BLACK), hm && hm_flag(king_old[1], WHITE)];
         let mc = [hm && hm_flag(kn[0], BLACK), hm && hm_flag(kn[1], WHITE)];
@@ -4536,7 +4543,7 @@ impl<'a> Evaluator<'a> {
         let net = self.net;
         let sc = &mut *self.sc;
         let kn = pos.king;
-        let hm = net.hm;
+        let hm = use_hm(net);
         let mc = [hm && hm_flag(kn[0], BLACK), hm && hm_flag(kn[1], WHITE)];
         let pc = (m >> 16) as Piece;
         let (us, to) = (color_of(pc), mv_to(m));
@@ -4584,7 +4591,7 @@ impl<'a> Evaluator<'a> {
         let src = &*self.acc.ptr().add(pos.sp - n);
         let dst = &mut *self.acc.ptr().add(pos.sp);
         let ek_same = if N == 1 {
-            !V5B && crate::tables::ZONE[us].test(to)
+            !V5 && crate::tables::ZONE[us].test(to)
         } else {
             let z = crate::tables::ZONE[us];
             cap == NO_PIECE && z.test(dsq[1]) == z.test(to)
@@ -4685,7 +4692,7 @@ impl<'a> Evaluator<'a> {
                     #[cfg(not(feature = "tied"))]
                     let (h, own_opt): (*const i16, Option<u32>) = (finny(net, &self.finny, sc, c, kn[c], &pos.board, &pos.hand, npc), None);
                     if cfg!(feature = "thc") {
-                        let m = net.hm && hm_flag(kn[c], if c == 0 { BLACK } else { WHITE });
+                        let m = use_hm(net) && hm_flag(kn[c], if c == 0 { BLACK } else { WHITE });
                         thc_apply(net, &self.thc, sc, c, m, d, h, planned && tdif[c]);
                     } else {
                         apply(net, d, h, std::ptr::null(), std::ptr::null(), &[], &[], &[], sc.full[c].s());
@@ -4778,7 +4785,7 @@ impl<'a> Evaluator<'a> {
             head(net, stack, &(*e).v, pos)
         });
         let mut score = net.gp.score(pos, stack, raw);
-        if self.ple_max != 0 {
+        if HAS_PLE && self.ple_max != 0 {
             debug_assert!(net.ple.is_some());
             score = unsafe { net.ple.as_ref().unwrap_unchecked() }.apply(self.ple_max, pos, &net.gp, unsafe { &(*e).v }, score);
         }
@@ -4802,7 +4809,7 @@ impl<'a> Evaluator<'a> {
             head(net, stack, &(*e).v, pos)
         });
         let mut score = net.gp.score(pos, stack, raw);
-        if self.ple_max != 0 {
+        if HAS_PLE && self.ple_max != 0 {
             debug_assert!(net.ple.is_some());
             score = unsafe { net.ple.as_ref().unwrap_unchecked() }.apply(self.ple_max, pos, &net.gp, unsafe { &(*e).v }, score);
         }
@@ -4815,7 +4822,7 @@ impl<'a> Evaluator<'a> {
 impl FastNet {
     #[inline]
     pub fn prog_bucket(&self, pos: &Position) -> usize {
-        if V5B { v5b_bucket(&self.progf, pos, || progress_sum_fast(&self.prog, pos)) } else { progress_bucket(progress_sum(&self.prog, pos), self.stacks.len()) }
+        if V5 { v5b_bucket(&self.progf, pos, || progress_sum_fast(&self.prog, pos)) } else { progress_bucket(progress_sum(&self.prog, pos), self.stacks.len()) }
     }
 }
 
